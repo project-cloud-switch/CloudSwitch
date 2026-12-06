@@ -104,13 +104,14 @@ public sealed class MonitoringTests(DatabaseFixture fixture)
     public async Task Only_monitoring_fields_change()
     {
         using var client = Client();
+        var userId = await PersistenceTests.UserIdAsync(client);
         var deployment = await PersistenceTests.CreateDeploymentAsync(client);
 
         using var response = await PutMonitoringAsync(client, deployment.Id, 1,
             JsonContent.Create(Monitoring(path: "/ready")));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        var original = PersistenceTests.Definition();
+        var original = PersistenceTests.Definition(userId);
         await using var db = fixture.CreateDb();
         var stored = await db.Deployments.AsNoTracking().SingleAsync(x => x.Id == deployment.Id);
         Assert.Equal(original.Name, stored.Name);
@@ -139,6 +140,28 @@ public sealed class MonitoringTests(DatabaseFixture fixture)
 
         using var stale = await PutMonitoringAsync(client, deployment.Id, 1, JsonContent.Create(Monitoring(interval: 30)));
         Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+    }
+
+    [DatabaseFact]
+    public async Task Incident_history_is_read_only_and_owner_only()
+    {
+        using var owner = Client();
+        using var stranger = Client();
+        var deployment = await PersistenceTests.CreateDeploymentAsync(owner);
+        var incidentId = await OpenIncidentAsync(deployment.Id);
+
+        var history = await owner.GetFromJsonAsync<List<IncidentResponse>>($"/api/v1/deployments/{deployment.Id}/incidents");
+        var incident = Assert.Single(history!);
+        Assert.Equal(incidentId, incident.Id);
+        Assert.Equal(deployment.Id, incident.DeploymentId);
+        Assert.Null(incident.ResolvedAt);
+
+        using var foreign = await stranger.GetAsync($"/api/v1/deployments/{deployment.Id}/incidents");
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+
+        using var anonymous = fixture.Factory.CreateClient();
+        using var unauthorized = await anonymous.GetAsync($"/api/v1/deployments/{deployment.Id}/incidents");
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
     }
 
     [DatabaseFact]

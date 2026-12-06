@@ -1,6 +1,7 @@
 using CloudSwitch.Persistence.Domain;
 using MassTransit;
 using CloudSwitch.Persistence.Repositories;
+using Microsoft.Extensions.Options;
 
 namespace CloudSwitch.Persistence;
 
@@ -22,7 +23,9 @@ public sealed class JobSubmissionService(
     JobRepository jobs,
     UnitOfWork unitOfWork,
     IPublishEndpoint publisher,
-    ApprovedModules modules)
+    ApprovedModules modules,
+    IOptions<AccessOptions> access,
+    IOptions<SourceOptions> sources)
 {
     public async Task<SubmissionResult> SubmitAsync(SubmitJob command, CancellationToken ct)
     {
@@ -57,7 +60,8 @@ public sealed class JobSubmissionService(
             ?? throw Reject(RejectionKind.NotFound, "target_not_found", "Target configuration was not found.");
         var approved = modules.Find(target.Configuration.ModuleId, target.Configuration.Provider);
         if (approved is null || approved.Source != target.Configuration.ModuleSource || approved.Revision != target.Configuration.ModuleRevision
-            || target.Configuration.Inputs.Keys.Except(approved.AllowedInputs).Any())
+            || target.Configuration.Inputs.Keys.Except(approved.AllowedInputs).Any()
+            || approved.ValidateInputs(target.Configuration.Inputs) is not null)
             throw Reject(RejectionKind.Conflict, "target_not_approved", "The target module is no longer approved. Update the target before submitting.");
 
         var credentials = deployment.Definition.Application.SecretReferences.Values
@@ -66,6 +70,14 @@ public sealed class JobSubmissionService(
         if (credentials.Any(reference => reference is not null && !reference.StartsWith("vault://", StringComparison.Ordinal)))
             throw Reject(RejectionKind.Conflict, "vault_reference_required", "Update legacy credential references to vault://path#key before submitting a new job.");
 
+        if (ReferenceAccess.FindDenied(deployment.UserId,
+            ReferenceAccess.Collect(deployment.Definition).Concat(ReferenceAccess.Collect(target.Configuration)),
+            deployment.Definition.Traffic, access.Value, "traffic") is not null)
+            {
+                throw Reject(RejectionKind.Conflict, "reference_access_denied",
+                    "A credential or DNS zone reference is not permitted for this account. Update the configuration before submitting.");
+            }
+            
         var runtime = await deployments.FindRuntimeAsync(deployment.Id, ct);
         var source = new SourceDeploymentSnapshot(
             runtime?.Provider ?? deployment.Definition.SourceProvider,
@@ -74,6 +86,20 @@ public sealed class JobSubmissionService(
         if (source.Provider == target.Configuration.Provider)
             throw Reject(RejectionKind.Conflict, "target_is_active", "Choose a target provider different from the currently active provider.");
 
+        var sourceRule = sources.Value.Find(source.Provider);
+        if (sourceRule is null)
+            throw Reject(RejectionKind.Conflict, "unsupported_provider_combination",
+                "Migration from the active provider is not supported.");
+        if (!sourceRule.AllowsTarget(target.Configuration.Provider))
+            throw Reject(RejectionKind.Conflict, "unsupported_provider_combination",
+                "Migration between the active source provider and the selected target provider is not supported.");
+                
+        var activeIsOriginalSource = source.Provider == deployment.Definition.SourceProvider;
+        if (activeIsOriginalSource && deployment.Definition.SourceResource is null)
+            throw Reject(RejectionKind.Conflict, "source_identity_required",
+                "Update the deployment with its source resource before submitting a migration.");
+
+        source = source with { Resource = activeIsOriginalSource ? deployment.Definition.SourceResource : null };
         if (command.Trigger == JobTrigger.Automatic)
         {
             var health = await deployments.FindHealthAsync(deployment.Id, ct);
