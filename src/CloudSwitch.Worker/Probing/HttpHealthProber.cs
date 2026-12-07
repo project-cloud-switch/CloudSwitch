@@ -10,7 +10,7 @@ namespace CloudSwitch.Worker.Probing;
 public sealed class HttpHealthProberOptions
 {
     public bool AllowPrivateRanges { get; set; } = false;
-    public HashSet<string> AllowedHosts { get; set; } = new(StringComparer.OrdinalIgnoreCase) { "localhost", "127.0.0.1", "::1" };
+    public HashSet<string> AllowedHosts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public int MaxRedirects { get; set; } = 3;
     public int MaxResponseBodyBytes { get; set; } = 4096;
 }
@@ -30,9 +30,10 @@ public sealed class HttpHealthProber : IHttpHealthProber, IDisposable
         _options = options ?? new HttpHealthProberOptions();
         var handler = new SocketsHttpHandler
         {
-            AllowAutoRedirect = false, // We handle redirects manually to enforce SSRF policy on every step
+            AllowAutoRedirect = false,
             ConnectTimeout = TimeSpan.FromSeconds(5)
         };
+        handler.ConnectCallback = ConnectAsync;
         _httpClient = new HttpClient(handler, disposeHandler: true);
     }
 
@@ -76,6 +77,16 @@ public sealed class HttpHealthProber : IHttpHealthProber, IDisposable
                 try
                 {
                     response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                }
+                catch (DestinationSecurityException ex)
+                {
+                    stopwatch.Stop();
+                    return ProbeResult.Failure(ProbeStatusCategory.SecurityPolicyViolation, ex.Message, latency: stopwatch.Elapsed);
+                }
+                catch (HttpRequestException ex) when (ex.InnerException is DestinationSecurityException)
+                {
+                    stopwatch.Stop();
+                    return ProbeResult.Failure(ProbeStatusCategory.SecurityPolicyViolation, ex.InnerException.Message, latency: stopwatch.Elapsed);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -154,15 +165,16 @@ public sealed class HttpHealthProber : IHttpHealthProber, IDisposable
                     // Extract observed revision from headers or body
                     var observedRevision = ExtractRevision(response, snippet);
 
-                    // If expected revision was requested, verify identity
-                    if (!string.IsNullOrWhiteSpace(expectedRevision) && !string.IsNullOrWhiteSpace(observedRevision))
+                    if (!string.IsNullOrWhiteSpace(expectedRevision))
                     {
+                        if (string.IsNullOrWhiteSpace(observedRevision))
+                            return ProbeResult.Failure(ProbeStatusCategory.HttpFailure,
+                                "Application revision identity is missing from the successful response.",
+                                statusCode: statusCode, latency: latency);
                         if (!string.Equals(expectedRevision.Trim(), observedRevision.Trim(), StringComparison.OrdinalIgnoreCase))
-                        {
                             return ProbeResult.Failure(ProbeStatusCategory.HttpFailure,
                                 $"Application revision mismatch: expected '{expectedRevision}', observed '{observedRevision}'.",
                                 statusCode: statusCode, latency: latency);
-                        }
                     }
 
                     return ProbeResult.Success(statusCode, latency, observedRevision, snippet);
@@ -184,6 +196,37 @@ public sealed class HttpHealthProber : IHttpHealthProber, IDisposable
             stopwatch.Stop();
             return ProbeResult.Failure(ProbeStatusCategory.ConnectionFailure, $"Unexpected probe error: {ex.Message}", latency: stopwatch.Elapsed);
         }
+    }
+
+    private async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    {
+        var host = context.DnsEndPoint.Host;
+        var addresses = IPAddress.TryParse(host, out var parsed)
+            ? [parsed]
+            : await Dns.GetHostAddressesAsync(host, cancellationToken);
+        if (addresses.Length == 0)
+            throw new SocketException((int)SocketError.HostNotFound);
+        if (addresses.Any(ip => IsBlockedIp(ip, host)))
+            throw new DestinationSecurityException($"Destination host '{host}' is prohibited by destination security policy.");
+
+        Exception? lastError = null;
+        foreach (var address in addresses)
+        {
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+            try
+            {
+                await socket.ConnectAsync(address, context.DnsEndPoint.Port, cancellationToken);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (Exception error)
+            {
+                socket.Dispose();
+                lastError = error;
+                if (cancellationToken.IsCancellationRequested)
+                    throw;
+            }
+        }
+        throw lastError ?? new SocketException((int)SocketError.ConnectionRefused);
     }
 
     private async Task<ProbeResult?> ValidateDestinationPolicyAsync(Uri uri, CancellationToken ct)
@@ -228,42 +271,32 @@ public sealed class HttpHealthProber : IHttpHealthProber, IDisposable
 
     private bool IsBlockedIp(IPAddress ip, string host)
     {
-        // Whitelisted host overrides loopback/private checks
+        if (ip.IsIPv4MappedToIPv6)
+            ip = ip.MapToIPv4();
+        var bytes = ip.GetAddressBytes();
+        if (ip.AddressFamily == AddressFamily.InterNetwork && bytes[0] == 169 && bytes[1] == 254
+            || ip.AddressFamily == AddressFamily.InterNetworkV6 && ip.IsIPv6LinkLocal)
+            return true;
         if (_options.AllowedHosts.Contains(host))
             return false;
 
-        // Cloud metadata address 169.254.169.254 and link-local range 169.254.0.0/16 are ALWAYS blocked!
         if (ip.AddressFamily == AddressFamily.InterNetwork)
         {
-            var bytes = ip.GetAddressBytes();
-            if (bytes[0] == 169 && bytes[1] == 254)
-                return true; // Link-local / metadata service
-            if (bytes[0] == 0)
-                return true; // 0.0.0.0/8
-
+            if (bytes[0] == 0 || IPAddress.IsLoopback(ip))
+                return true;
             if (!_options.AllowPrivateRanges)
             {
-                if (IPAddress.IsLoopback(ip))
-                    return true;
-                if (bytes[0] == 10) // 10.0.0.0/8
-                    return true;
-                if (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) // 172.16.0.0/12
-                    return true;
-                if (bytes[0] == 192 && bytes[1] == 168) // 192.168.0.0/16
+                if (bytes[0] == 10 || bytes[0] == 127
+                    || bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31
+                    || bytes[0] == 192 && bytes[1] == 168)
                     return true;
             }
         }
-        else if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        else if (ip.AddressFamily == AddressFamily.InterNetworkV6 && !_options.AllowPrivateRanges)
         {
-            if (!_options.AllowPrivateRanges)
-            {
-                if (IPAddress.IsLoopback(ip))
-                    return true;
-                if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal)
-                    return true;
-            }
+            if (IPAddress.IsLoopback(ip) || ip.IsIPv6SiteLocal || (bytes[0] & 0xFE) == 0xFC)
+                return true;
         }
-
         return false;
     }
 
@@ -314,4 +347,6 @@ public sealed class HttpHealthProber : IHttpHealthProber, IDisposable
     {
         _httpClient.Dispose();
     }
+
+    private sealed class DestinationSecurityException(string message) : Exception(message);
 }

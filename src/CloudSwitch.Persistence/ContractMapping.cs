@@ -79,7 +79,8 @@ public static class ContractMapping
             SourceProvider = value.Migration?.Source.Provider,
             SourceEndpoint = value.Migration?.Source.Endpoint.ToString(),
             SourceRuntimeRevision = value.Migration?.Source.RuntimeRevision,
-            ConfigurationRevision = value.Migration?.ConfigurationRevision
+            ConfigurationRevision = value.Migration?.ConfigurationRevision,
+            TargetConfigurationRevision = value.Migration?.Target.Revision
         };
 
     public static Events.DeploymentRequested ToContract(this Domain.JobRequestSnapshot value)

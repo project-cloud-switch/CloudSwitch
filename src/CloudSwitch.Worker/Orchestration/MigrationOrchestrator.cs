@@ -39,12 +39,14 @@ public sealed class MigrationOrchestrator(
         var sequence = lease.Sequence;
         var fingerprint = lease.StateFingerprint;
 
-        async Task RecordAsync(JobStatus status, string? code = null, string? message = null)
+        async Task RecordAsync(JobStatus status, string? code = null, string? message = null,
+            CancellationToken persistenceToken = default)
         {
             JobStatusChanged? progress;
             try
             {
-                progress = await store.RecordProgressAsync(lease, status, phase, cutover, endpoint, code, message, fingerprint, execution.Token);
+                progress = await store.RecordProgressAsync(lease, status, phase, cutover, endpoint, code, message, fingerprint,
+                    persistenceToken == default ? execution.Token : persistenceToken);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception error) { throw new ProgressPersistenceException(error); }
@@ -62,7 +64,15 @@ public sealed class MigrationOrchestrator(
                 phase = MigrationPhase.TrafficCutover;
                 cutover = CutoverOutcome.Uncertain;
             }
-            await RecordAsync(JobStatus.Failed, code, message);
+            using var persistence = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            try
+            {
+                await RecordAsync(JobStatus.Failed, code, message, persistence.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new ProgressPersistenceException(new TimeoutException("Timed out while persisting terminal migration progress."));
+            }
             return MigrationOutcome.Failed(phase, code, message, sequence, endpoint?.ToString());
         }
 
@@ -101,7 +111,8 @@ public sealed class MigrationOrchestrator(
                         StateFingerprint = fingerprint,
                         Specification = specification,
                         TargetConfigurationId = specification.TargetConfigurationId,
-                        FencingToken = lease.FencingToken
+                        FencingToken = lease.FencingToken,
+                        ExpectedApplicationIdentity = ApplicationIdentity.For(specification)
                     }, stepLinked.Token);
 
                     if (reconciled.ErrorCode is not null)
@@ -123,7 +134,8 @@ public sealed class MigrationOrchestrator(
                         Provider = specification.Provider,
                         TerraformModule = specification.TerraformModule,
                         Attempt = lease.Attempt,
-                        FencingToken = lease.FencingToken
+                        FencingToken = lease.FencingToken,
+                        ExpectedApplicationIdentity = ApplicationIdentity.For(specification)
                     }, stepLinked.Token);
 
                     if (!provisioned.IsSuccess)
@@ -143,7 +155,8 @@ public sealed class MigrationOrchestrator(
             using (var phaseCts = new CancellationTokenSource(TimeSpan.FromSeconds(settings.PhaseTimeoutSeconds)))
             using (var stepLinked = CancellationTokenSource.CreateLinkedTokenSource(execution.Token, phaseCts.Token))
             {
-                var health = await healthValidator.ValidateAsync(endpoint.ToString(), specification.HealthCheck, stepLinked.Token);
+                var health = await healthValidator.ValidateAsync(endpoint.ToString(), specification.HealthCheck,
+                    ApplicationIdentity.For(specification), stepLinked.Token);
                 if (!health.IsHealthy)
                     return await FailAsync("TARGET_HEALTH_CHECK_FAILED", "Target health validation failed. Traffic cutover was prevented.");
             }

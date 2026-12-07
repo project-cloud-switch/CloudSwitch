@@ -36,9 +36,10 @@ internal sealed class WorkerTestContext : IAsyncDisposable
     }
 
     public MigrationOrchestrator Orchestrator(IInfrastructureExecutor? executor = null, ITargetHealthValidator? health = null,
-        ITrafficRoutingService? routing = null, IJobLeaseStore? store = null, ILogger<MigrationOrchestrator>? logger = null)
+        ITrafficRoutingService? routing = null, IJobLeaseStore? store = null, ILogger<MigrationOrchestrator>? logger = null,
+        WorkerOptions? workerOptions = null)
         => new(executor ?? Executor, health ?? new DeterministicHealthValidator(), routing ?? new DeterministicTrafficRoutingService(),
-            store ?? Store, Options.Create(new WorkerOptions()), logger ?? NullLogger<MigrationOrchestrator>.Instance);
+            store ?? Store, Options.Create(workerOptions ?? new WorkerOptions()), logger ?? NullLogger<MigrationOrchestrator>.Instance);
 
     public static DeploymentRequested Request(Guid? deploymentId = null) => new()
     {

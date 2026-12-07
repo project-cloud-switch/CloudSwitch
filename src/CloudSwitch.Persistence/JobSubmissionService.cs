@@ -66,15 +66,18 @@ public sealed class JobSubmissionService(
                 $"SELECT pg_advisory_xact_lock(hashtextextended({normalizedRecord}, 0))", ct);
         }
 
-        var uncertainGuard = await database.TrafficGuards
+        var trafficGuard = await database.TrafficGuards
             .Where(g => (g.NormalizedRecord == normalizedRecord || g.DeploymentId == deployment.Id)
-                && g.State == TrafficGuardState.Uncertain)
+                && (g.State == TrafficGuardState.Active || g.State == TrafficGuardState.Uncertain))
             .FirstOrDefaultAsync(ct);
 
-        if (uncertainGuard is not null)
+        if (trafficGuard is not null)
         {
-            throw Reject(RejectionKind.Conflict, "traffic_state_uncertain",
-                $"Traffic routing for '{uncertainGuard.RecordName}' is uncertain from an interrupted migration and requires authorized reconciliation.");
+            throw Reject(RejectionKind.Conflict,
+                trafficGuard.State == TrafficGuardState.Uncertain ? "traffic_state_uncertain" : "traffic_entrypoint_busy",
+                trafficGuard.State == TrafficGuardState.Uncertain
+                    ? $"Traffic routing for '{trafficGuard.RecordName}' is uncertain and requires authorized reconciliation."
+                    : $"Traffic routing for '{trafficGuard.RecordName}' is already owned by an active migration.");
         }
 
         var target = await targets.FindAsync(deployment.Id, command.TargetConfigurationId, ct)
@@ -119,6 +122,8 @@ public sealed class JobSubmissionService(
             command.IdempotencyKey, command.IncidentId, command.CorrelationId, now);
         var request = job.Request.ToContract();
         jobs.Add(job);
+        database.TrafficGuards.Add(TrafficGuard.Create(deployment.Id, deployment.Definition.Traffic.Driver,
+            deployment.Definition.Traffic.ZoneReference, recordName, job.Id, now));
         await publisher.Publish(request, publish =>
         {
             publish.MessageId = request.EventId;

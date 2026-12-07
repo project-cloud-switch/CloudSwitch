@@ -8,6 +8,7 @@ public sealed class HttpTargetHealthValidator(IHttpHealthProber prober) : ITarge
     public async Task<HealthValidationResult> ValidateAsync(
         string targetEndpoint,
         HealthCheckPolicy? policy,
+        string expectedApplicationIdentity,
         CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)
@@ -43,7 +44,7 @@ public sealed class HttpTargetHealthValidator(IHttpHealthProber prober) : ITarge
             if (cancellationToken.IsCancellationRequested)
                 return HealthValidationResult.Unhealthy("Health check cancelled.");
 
-            var result = await prober.ProbeAsync(probeUri, probeTimeout, cancellationToken);
+            var result = await prober.ProbeAsync(probeUri, probeTimeout, cancellationToken, expectedApplicationIdentity);
             lastStatusCode = result.StatusCode;
             lastLatency = result.Latency;
 

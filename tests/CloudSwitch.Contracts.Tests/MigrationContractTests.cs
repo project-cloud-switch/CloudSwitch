@@ -87,7 +87,8 @@ public class MigrationContractTests
                     RecoveryThreshold = 2
                 },
                 EntrypointDomain = "pay.company.com",
-                TrafficRoutingProvider = "cloudflare"
+                TrafficRoutingProvider = "cloudflare",
+                TargetConfigurationRevision = 7
             }
         };
 
@@ -110,6 +111,7 @@ public class MigrationContractTests
         Assert.Equal("vault://secret/data/prod/payment/db#conn", deserialized.Specification.SecretReferences!["DB_CONNECTION"]);
         Assert.Equal("pay.company.com", deserialized.Specification.EntrypointDomain);
         Assert.Equal("container-vm-selectel:v1.0.0", deserialized.Specification.TerraformModule);
+        Assert.Equal(7, deserialized.Specification.TargetConfigurationRevision);
         Assert.Equal("/healthz", deserialized.Specification.HealthCheck!.Path);
     }
 

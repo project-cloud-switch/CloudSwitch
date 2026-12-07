@@ -160,6 +160,13 @@ public sealed class TerraformExecutorTests
             Assert.NotNull(result.StateFingerprint);
             Assert.Contains("init -input=false", runner.CommandsExecuted[0]);
             Assert.Contains("apply -input=false", runner.CommandsExecuted[1]);
+            var workDir = Path.Combine(tempDir, $"{request.DeploymentId:N}_{request.Provider}");
+            var mainTf = await File.ReadAllTextAsync(Path.Combine(workDir, "main.tf.json"));
+            Assert.DoesNotContain("resolved-secret-for-", mainTf);
+            Assert.Contains("${var.application_secrets}", mainTf);
+            Assert.Contains("CLOUDSWITCH_APPLICATION_IDENTITY", mainTf);
+            Assert.Contains(spec.ContainerImage, mainTf);
+            Assert.False(File.Exists(Path.Combine(workDir, "secrets.auto.tfvars.json")));
 
             // Now test reconciliation of the same state (should be Found and healthy)
             var reconcileResult = await executor.ReconcileAsync(new ReconciliationRequest
@@ -194,6 +201,41 @@ public sealed class TerraformExecutorTests
                 try { Directory.Delete(tempDir, recursive: true); } catch { }
             }
         }
+    }
+
+    [Fact]
+    public async Task Terraform_executor_rejects_missing_or_malformed_outputs_without_inventing_an_endpoint()
+    {
+        var runner = new MockTerraformProcessRunner(outputsJson: "{not-json");
+        var tempDir = Path.Combine(Path.GetTempPath(), "tf_test_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var executor = new TerraformInfrastructureExecutor(runner, new DeterministicVaultResolver(), baseWorkingDirectory: tempDir);
+            var result = await executor.ProvisionAsync(CreateSampleProvisioningRequest(CreateSampleSpecification()));
+
+            Assert.False(result.IsSuccess);
+            Assert.Equal("TERRAFORM_OUTPUT_INVALID", result.ErrorCode);
+            Assert.Null(result.TargetEndpoint);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Terraform_executor_rejects_target_inputs_that_override_protected_arguments()
+    {
+        var executor = new TerraformInfrastructureExecutor(new MockTerraformProcessRunner(), new DeterministicVaultResolver());
+        var spec = CreateSampleSpecification() with
+        {
+            TargetInputs = new Dictionary<string, string> { ["container_image"] = "docker.io/myorg/other:v1" }
+        };
+        var result = await executor.ProvisionAsync(CreateSampleProvisioningRequest(spec));
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("INVALID_SNAPSHOT", result.ErrorCode);
     }
 
     private static DeploymentSpecification CreateSampleSpecification() => new()

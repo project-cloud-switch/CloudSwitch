@@ -264,6 +264,10 @@ public sealed class HttpHealthProberTests : IDisposable
             ctx2.Response.StatusCode = 200;
             ctx2.Response.Headers["X-CloudSwitch-Revision"] = "v1.0.0";
             ctx2.Response.Close();
+
+            var ctx3 = await _listener.GetContextAsync();
+            ctx3.Response.StatusCode = 200;
+            ctx3.Response.Close();
         });
 
         using var prober = new HttpHealthProber(new HttpHealthProberOptions
@@ -283,6 +287,11 @@ public sealed class HttpHealthProberTests : IDisposable
         Assert.False(resultMismatch.IsHealthy);
         Assert.Equal(ProbeStatusCategory.HttpFailure, resultMismatch.Category);
         Assert.Contains("mismatch", resultMismatch.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+
+        var resultMissing = await prober.ProbeAsync(
+            new Uri(_baseAddress + "test3"), TimeSpan.FromSeconds(3), expectedRevision: "v2.1.0");
+        Assert.False(resultMissing.IsHealthy);
+        Assert.Contains("missing", resultMissing.ErrorMessage, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -299,6 +308,7 @@ public sealed class HttpHealthProberTests : IDisposable
                     probeCount++;
                     // First probe fails, subsequent probes succeed
                     ctx.Response.StatusCode = probeCount == 1 ? 503 : 200;
+                    ctx.Response.Headers["X-CloudSwitch-Revision"] = "test-app:v1";
                     ctx.Response.Close();
                 }
                 catch
@@ -323,7 +333,7 @@ public sealed class HttpHealthProberTests : IDisposable
             RecoveryThreshold = 2
         };
 
-        var validationResult = await validator.ValidateAsync(_baseAddress, policy);
+        var validationResult = await validator.ValidateAsync(_baseAddress, policy, "test-app:v1");
 
         Assert.True(validationResult.IsHealthy);
         Assert.Equal(2, validationResult.SuccessfulProbes);

@@ -46,7 +46,12 @@ public sealed class PersistenceTests(DatabaseFixture fixture)
 
     internal static async Task<DeploymentResponse> CreateDeploymentAsync(HttpClient client)
     {
-        using var response = await client.PostAsJsonAsync("/api/v1/deployments", Definition());
+        var input = Definition();
+        input = input with { Definition = input.Definition with { Traffic = input.Definition.Traffic with
+        {
+            RecordName = $"app-{Guid.NewGuid():N}.example.test"
+        } } };
+        using var response = await client.PostAsJsonAsync("/api/v1/deployments", input);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<DeploymentResponse>())!;
     }
@@ -65,6 +70,39 @@ public sealed class PersistenceTests(DatabaseFixture fixture)
         { Content = JsonContent.Create(new JobRequest(targetId)) };
         request.Headers.Add("Idempotency-Key", key);
         return client.SendAsync(request);
+    }
+
+    [DatabaseFact]
+    public async Task Active_traffic_guard_blocks_a_shared_normalized_entrypoint_and_allows_idempotent_replay()
+    {
+        using var client = Client("guard-" + Guid.NewGuid());
+        var firstInput = Definition();
+        var secondInput = Definition();
+        secondInput = secondInput with { Definition = secondInput.Definition with { Traffic = secondInput.Definition.Traffic with
+        {
+            RecordName = "APP.EXAMPLE.TEST."
+        } } };
+        using var firstCreated = await client.PostAsJsonAsync("/api/v1/deployments", firstInput);
+        using var secondCreated = await client.PostAsJsonAsync("/api/v1/deployments", secondInput);
+        Assert.Equal(HttpStatusCode.Created, firstCreated.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, secondCreated.StatusCode);
+        var first = (await firstCreated.Content.ReadFromJsonAsync<DeploymentResponse>())!;
+        var second = (await secondCreated.Content.ReadFromJsonAsync<DeploymentResponse>())!;
+        var firstTarget = await CreateTargetAsync(client, first.Id);
+        var secondTarget = await CreateTargetAsync(client, second.Id);
+
+        using var submitted = await SubmitAsync(client, first.Id, firstTarget.Id, "shared-entrypoint-owner");
+        Assert.Equal(HttpStatusCode.Accepted, submitted.StatusCode);
+        using var conflict = await SubmitAsync(client, second.Id, secondTarget.Id, "shared-entrypoint-conflict");
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Contains("traffic_entrypoint_busy", await conflict.Content.ReadAsStringAsync());
+        using var replay = await SubmitAsync(client, first.Id, firstTarget.Id, "shared-entrypoint-owner");
+        Assert.Equal(HttpStatusCode.Accepted, replay.StatusCode);
+
+        await using var db = fixture.CreateDb();
+        var guard = await db.TrafficGuards.SingleAsync(item => item.DeploymentId == first.Id);
+        Assert.Equal(Domain.TrafficGuardState.Active, guard.State);
+        Assert.Equal("app.example.test", guard.NormalizedRecord);
     }
 
     [DatabaseFact]

@@ -182,41 +182,34 @@ public sealed class DoctorMonitoringService(
             await publisher.Publish(healthEvent, ct);
         }
 
-        // Automatic recovery job creation: only in Automatic mode, Unhealthy status, with an open incident
-        if (nextStatus == DeploymentHealthStatus.Unhealthy && nextIncidentId is { } incidentId && incidentId != Guid.Empty)
-        {
-            if (deployment.Definition.Recovery.Mode == RecoveryMode.Automatic
-                && deployment.Definition.Recovery.TargetConfigurationId is { } targetId)
-            {
-                var jobExists = await db.Jobs.AnyAsync(
-                    j => j.DeploymentId == deployment.Id && j.IncidentId == incidentId, ct);
-
-                if (!jobExists)
-                {
-                    try
-                    {
-                        await submission.SubmitAsync(new SubmitJob(
-                            DeploymentId: deployment.Id,
-                            UserId: deployment.UserId,
-                            TargetConfigurationId: targetId,
-                            Trigger: JobTrigger.Automatic,
-                            IdempotencyKey: null,
-                            IncidentId: incidentId,
-                            CorrelationId: Guid.NewGuid(),
-                            HealthSequence: nextSequence
-                        ), ct);
-                    }
-                    catch (OperationRejectedException ex)
-                    {
-                        logger.LogWarning("Automatic recovery job rejected for IncidentId={IncidentId}: {Code} - {Message}",
-                            incidentId, ex.Code, ex.Message);
-                    }
-                }
-            }
-        }
-
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
+        await transaction.DisposeAsync();
+
+        if (nextStatus == DeploymentHealthStatus.Unhealthy && nextIncidentId is { } incidentId && incidentId != Guid.Empty
+            && deployment.Definition.Recovery.Mode == RecoveryMode.Automatic
+            && deployment.Definition.Recovery.TargetConfigurationId is { } targetId
+            && !await db.Jobs.AnyAsync(j => j.DeploymentId == deployment.Id && j.IncidentId == incidentId, ct))
+        {
+            try
+            {
+                await submission.SubmitAsync(new SubmitJob(
+                    DeploymentId: deployment.Id,
+                    UserId: deployment.UserId,
+                    TargetConfigurationId: targetId,
+                    Trigger: JobTrigger.Automatic,
+                    IdempotencyKey: null,
+                    IncidentId: incidentId,
+                    CorrelationId: Guid.NewGuid(),
+                    HealthSequence: nextSequence
+                ), ct);
+            }
+            catch (OperationRejectedException ex)
+            {
+                logger.LogWarning("Automatic recovery job rejected for IncidentId={IncidentId}: {Code} - {Message}",
+                    incidentId, ex.Code, ex.Message);
+            }
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

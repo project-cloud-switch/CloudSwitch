@@ -107,6 +107,31 @@ public sealed class MigrationOrchestratorTests
             Assert.DoesNotContain(ThrowingExecutor.Secret, JsonSerializer.Serialize(item.Context.Message)));
     }
 
+    [Fact]
+    public async Task Phase_timeout_persists_terminal_failure_with_a_fresh_bounded_token()
+    {
+        await using var context = await WorkerTestContext.StartAsync();
+        var request = WorkerTestContext.Request();
+        context.Store.RegisterJob(request);
+        var outcome = await context.Orchestrator(health: new SlowHealthValidator(),
+            workerOptions: new WorkerOptions { PhaseTimeoutSeconds = 1, OverallTimeoutSeconds = 10 }).ExecuteMigrationAsync(request);
+
+        Assert.Equal("PHASE_TIMEOUT", outcome.ErrorCode);
+        var terminal = context.Harness.Published.Select<JobStatusChanged>().Select(item => item.Context.Message).Last();
+        Assert.Equal(JobStatus.Failed, terminal.Status);
+        Assert.Equal("PHASE_TIMEOUT", terminal.ErrorCode);
+    }
+
+    private sealed class SlowHealthValidator : ITargetHealthValidator
+    {
+        public async Task<HealthValidationResult> ValidateAsync(string targetEndpoint, HealthCheckPolicy? policy,
+            string expectedApplicationIdentity, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return HealthValidationResult.Healthy();
+        }
+    }
+
     private sealed class ThrowingExecutor : IInfrastructureExecutor
     {
         public const string Secret = "synthetic-review-password";

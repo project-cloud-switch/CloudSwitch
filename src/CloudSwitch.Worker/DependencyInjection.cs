@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace CloudSwitch.Worker;
@@ -21,15 +22,9 @@ public static class DependencyInjection
         IConfiguration configuration, IHostEnvironment environment)
     {
         var isSimulation = configuration.GetValue<bool>("Worker:Simulation");
-        if (!isSimulation)
-        {
-            var vaultAddress = configuration.GetValue<string>("Vault:Address");
-            if (string.IsNullOrWhiteSpace(vaultAddress))
-            {
-                throw new InvalidOperationException(
-                    "Real execution adapters are not configured. Real Worker mode requires validated Vault:Address and Terraform configuration, or Worker:Simulation=true.");
-            }
-        }
+        if (!environment.IsDevelopment() || !isSimulation)
+            throw new InvalidOperationException(
+                "Real execution is disabled until durable Terraform state and authorized DNS routing are configured. Use Development with Worker:Simulation=true.");
 
         var connection = configuration.GetConnectionString("Postgres")
             ?? throw new InvalidOperationException("ConnectionStrings:Postgres is required.");
@@ -70,6 +65,7 @@ public static class DependencyInjection
         else
         {
             services.AddOptions<VaultOptions>().Bind(configuration.GetSection("Vault")).ValidateDataAnnotations().ValidateOnStart();
+            services.AddSingleton(provider => provider.GetRequiredService<IOptions<VaultOptions>>().Value);
             services.AddSingleton<IVaultSecretResolver, ScopedVaultSecretResolver>();
             services.AddSingleton<ITerraformProcessRunner, TerraformProcessRunner>();
             services.AddSingleton<IInfrastructureExecutor, TerraformInfrastructureExecutor>();

@@ -28,6 +28,12 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
         "yandex-fallback"
     };
 
+    private static readonly HashSet<string> ProtectedModuleInputs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "source", "container_image", "container_port", "cpu_cores", "memory_mb",
+        "environment_variables", "secrets", "image_pull_secret"
+    };
+
     private readonly ITerraformProcessRunner _runner;
     private readonly IVaultSecretResolver _vaultResolver;
     private readonly string _terraformExecutable;
@@ -82,8 +88,9 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
         // 4. Validate immutable snapshot consistency
         var specification = request.Specification;
         if (specification.TargetConfigurationId != request.TargetConfigurationId
-            || specification.Provider != request.Provider || specification.TerraformModule != request.TerraformModule)
-            return ProvisioningResult.Failure("INVALID_SNAPSHOT", "Target inputs must match the immutable snapshot.", TimeSpan.Zero);
+            || specification.Provider != request.Provider || specification.TerraformModule != request.TerraformModule
+            || specification.TargetInputs?.Keys.Any(ProtectedModuleInputs.Contains) == true)
+            return ProvisioningResult.Failure("INVALID_SNAPSHOT", "Target inputs must match the immutable snapshot and cannot override protected module arguments.", TimeSpan.Zero);
 
         // 5. Setup isolated working directory
         var workDir = request.WorkingDirectory ?? Path.Combine(_baseWorkingDirectory, $"{request.DeploymentId:N}_{request.Provider}");
@@ -110,15 +117,39 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
         var ordered = specification with
         {
             Env = specification.Env?.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary(p => p.Key, p => p.Value),
-            SecretReferences = specification.SecretReferences?.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary(p => p.Key, p => p.Value)
+            SecretReferences = specification.SecretReferences?.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary(p => p.Key, p => p.Value),
+            TargetInputs = specification.TargetInputs?.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary(p => p.Key, p => p.Value),
+            TargetSecretReferences = specification.TargetSecretReferences?.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary(p => p.Key, p => p.Value)
         };
         var identity = $"{request.DeploymentId:D}:{JsonSerializer.Serialize(ordered)}";
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).ToLowerInvariant();
 
-        // 7. Write Terraform configuration (main.tf.json)
-        var tfConfig = GenerateTerraformConfig(specification, appSecrets, targetSecrets, pullSecret);
+        // 7. Write Terraform configuration without plaintext secret values
+        var tfConfig = GenerateTerraformConfig(specification);
         var mainTfPath = Path.Combine(workDir, "main.tf.json");
         await File.WriteAllTextAsync(mainTfPath, tfConfig, cancellationToken);
+        var sensitiveVarsPath = Path.Combine(workDir, "secrets.auto.tfvars.json");
+        try
+        {
+            var resolvedSecrets = new Dictionary<string, string>(appSecrets, StringComparer.Ordinal);
+            foreach (var (key, value) in targetSecrets)
+                resolvedSecrets[key] = value;
+            var sensitiveVars = new JsonObject
+            {
+                ["application_secrets"] = new JsonObject(resolvedSecrets
+                    .Select(pair => new KeyValuePair<string, JsonNode?>(pair.Key, pair.Value))),
+                ["image_pull_secret"] = pullSecret
+            };
+            await File.WriteAllTextAsync(sensitiveVarsPath, sensitiveVars.ToJsonString(), cancellationToken);
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(sensitiveVarsPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+        catch
+        {
+            if (File.Exists(sensitiveVarsPath))
+                File.Delete(sensitiveVarsPath);
+            throw;
+        }
 
         // Also write metadata for reconciliation
         var metaPath = Path.Combine(workDir, ".cloudswitch_meta.json");
@@ -154,11 +185,14 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
                     DateTimeOffset.UtcNow - startTime);
             }
 
-            // Extract outputs: target_endpoint and deployed_identity
             var outputResult = await _runner.RunAsync(
                 _terraformExecutable, "output -json", workDir, timeout: TimeSpan.FromSeconds(30), cancellationToken: cancellationToken);
-
-            var (endpoint, deployedId) = ParseTerraformOutputs(outputResult.StandardOutput, request.DeploymentId, specification.ContainerPort);
+            if (outputResult.ExitCode != 0)
+                return ProvisioningResult.Failure("TERRAFORM_OUTPUT_FAILED",
+                    OutputSanitizer.Sanitize($"terraform output failed: {outputResult.StandardError}"), DateTimeOffset.UtcNow - startTime);
+            if (!TryParseTerraformOutputs(outputResult.StandardOutput, request.DeploymentId, out var endpoint, out var deployedId))
+                return ProvisioningResult.Failure("TERRAFORM_OUTPUT_INVALID",
+                    "Terraform did not return a valid target_endpoint. Provisioning requires manual reconciliation.", DateTimeOffset.UtcNow - startTime);
 
             var duration = DateTimeOffset.UtcNow - startTime;
             return ProvisioningResult.Success(
@@ -170,8 +204,6 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
         }
         finally
         {
-            // Secure cleanup of sensitive temporary files if needed
-            var sensitiveVarsPath = Path.Combine(workDir, "secrets.auto.tfvars.json");
             if (File.Exists(sensitiveVarsPath))
             {
                 try { File.Delete(sensitiveVarsPath); } catch { /* ignore */ }
@@ -221,7 +253,9 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
                 OutputSanitizer.Sanitize($"Unable to read terraform outputs: {outputResult.StandardError}"));
         }
 
-        var (endpoint, deployedId) = ParseTerraformOutputs(outputResult.StandardOutput, request.DeploymentId, 80);
+        if (!TryParseTerraformOutputs(outputResult.StandardOutput, request.DeploymentId, out var endpoint, out var deployedId))
+            return ReconciliationResult.Conflict("CONFLICTING_TARGET_STATE",
+                "Terraform state does not contain a valid target_endpoint. Manual reconciliation is required.");
 
         if (request.ExpectedTargetEndpoint is not null && request.ExpectedTargetEndpoint != endpoint)
         {
@@ -236,11 +270,7 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
             isHealthy: true);
     }
 
-    private static string GenerateTerraformConfig(
-        DeploymentSpecification spec,
-        IReadOnlyDictionary<string, string> appSecrets,
-        IReadOnlyDictionary<string, string> targetSecrets,
-        string? pullSecret)
+    private static string GenerateTerraformConfig(DeploymentSpecification spec)
     {
         var moduleSource = spec.TargetModuleSource ?? spec.TerraformModule ?? "modules/local/stateless";
 
@@ -250,12 +280,7 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
             foreach (var (k, v) in spec.Env)
                 mergedEnv[k] = v;
         }
-
-        var mergedSecrets = new JsonObject();
-        foreach (var (k, v) in appSecrets)
-            mergedSecrets[k] = v;
-        foreach (var (k, v) in targetSecrets)
-            mergedSecrets[k] = v;
+        mergedEnv["CLOUDSWITCH_APPLICATION_IDENTITY"] = ApplicationIdentity.For(spec);
 
         var moduleInputs = new JsonObject
         {
@@ -265,7 +290,8 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
             ["cpu_cores"] = spec.CpuCores,
             ["memory_mb"] = spec.MemoryMb,
             ["environment_variables"] = mergedEnv,
-            ["secrets"] = mergedSecrets
+            ["secrets"] = "${var.application_secrets}",
+            ["image_pull_secret"] = "${var.image_pull_secret}"
         };
 
         if (spec.TargetInputs is not null)
@@ -274,11 +300,23 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
                 moduleInputs[k] = v;
         }
 
-        if (pullSecret is not null)
-            moduleInputs["image_pull_secret"] = pullSecret;
-
         var config = new JsonObject
         {
+            ["variable"] = new JsonObject
+            {
+                ["application_secrets"] = new JsonObject
+                {
+                    ["type"] = "map(string)",
+                    ["sensitive"] = true
+                },
+                ["image_pull_secret"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["sensitive"] = true,
+                    ["nullable"] = true,
+                    ["default"] = null
+                }
+            },
             ["module"] = new JsonObject
             {
                 ["target_service"] = moduleInputs
@@ -299,31 +337,30 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
         return config.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
-    private static (string TargetEndpoint, string DeployedIdentity) ParseTerraformOutputs(
-        string outputJson, Guid deploymentId, int defaultPort)
+    private static bool TryParseTerraformOutputs(string outputJson, Guid deploymentId,
+        out string targetEndpoint, out string deployedIdentity)
     {
+        targetEndpoint = "";
+        deployedIdentity = "";
         try
         {
-            if (!string.IsNullOrWhiteSpace(outputJson) && outputJson.TrimStart().StartsWith('{'))
-            {
-                var doc = JsonNode.Parse(outputJson);
-                var endpoint = doc?["target_endpoint"]?["value"]?.ToString();
-                var identity = doc?["deployed_identity"]?["value"]?.ToString();
-
-                if (!string.IsNullOrWhiteSpace(endpoint))
-                {
-                    return (endpoint, identity ?? $"tf-vm-{deploymentId:N}"[..12]);
-                }
-            }
+            if (string.IsNullOrWhiteSpace(outputJson) || !outputJson.TrimStart().StartsWith('{'))
+                return false;
+            var doc = JsonNode.Parse(outputJson);
+            var endpoint = doc?["target_endpoint"]?["value"]?.ToString();
+            if (string.IsNullOrWhiteSpace(endpoint)
+                || !Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
+                || uri.Scheme is not ("http" or "https")
+                || !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
+                return false;
+            targetEndpoint = endpoint;
+            deployedIdentity = doc?["deployed_identity"]?["value"]?.ToString() ?? $"tf-vm-{deploymentId:N}"[..12];
+            return true;
         }
-        catch
+        catch (JsonException)
         {
-            // fallback
+            return false;
         }
-
-        // Deterministic fallback if outputs were simulated or null
-        var ipByte = (deploymentId.ToByteArray()[0] % 250) + 1;
-        return ($"http://10.240.0.{ipByte}:{defaultPort}", $"tf-vm-{deploymentId:N}"[..12]);
     }
 
     [GeneratedRegex(@"\A[a-zA-Z0-9][a-zA-Z0-9._:/-]*(?:@sha256:[a-fA-F0-9]{64}|:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127})\z")]

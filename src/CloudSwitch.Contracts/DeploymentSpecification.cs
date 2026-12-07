@@ -71,6 +71,9 @@ public sealed record DeploymentSpecification
     /// <summary>Configuration revision of the deployment at submission time.</summary>
     public long? ConfigurationRevision { get; init; }
 
+    /// <summary>Revision of the selected target configuration at submission time.</summary>
+    public long? TargetConfigurationRevision { get; init; }
+
     public bool Equals(DeploymentSpecification? other)
     {
         if (other is null) return false;
@@ -97,6 +100,7 @@ public sealed record DeploymentSpecification
             && SourceEndpoint == other.SourceEndpoint
             && SourceRuntimeRevision == other.SourceRuntimeRevision
             && ConfigurationRevision == other.ConfigurationRevision
+            && TargetConfigurationRevision == other.TargetConfigurationRevision
             && DictionariesEqual(Env, other.Env)
             && DictionariesEqual(SecretReferences, other.SecretReferences)
             && DictionariesEqual(TargetInputs, other.TargetInputs)
@@ -127,6 +131,7 @@ public sealed record DeploymentSpecification
         hash.Add(SourceEndpoint);
         hash.Add(SourceRuntimeRevision);
         hash.Add(ConfigurationRevision);
+        hash.Add(TargetConfigurationRevision);
         hash.Add(GetDictionaryHashCode(Env));
         hash.Add(GetDictionaryHashCode(SecretReferences));
         hash.Add(GetDictionaryHashCode(TargetInputs));
