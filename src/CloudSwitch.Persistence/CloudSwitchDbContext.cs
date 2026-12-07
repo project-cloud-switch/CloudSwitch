@@ -117,10 +117,11 @@ public sealed class CloudSwitchDbContext(DbContextOptions<CloudSwitchDbContext> 
         guards.Property(x => x.ZoneReference).HasMaxLength(256);
         guards.Property(x => x.RecordName).HasMaxLength(256);
         guards.Property(x => x.NormalizedRecord).HasMaxLength(256);
+        guards.Property(x => x.NormalizedEntrypoint).HasMaxLength(642);
         guards.Property(x => x.State).HasConversion<string>().HasMaxLength(16);
         guards.Property(x => x.ClearedBy).HasMaxLength(256);
         guards.Property(x => x.Evidence).HasMaxLength(2048);
-        guards.HasIndex(x => x.NormalizedRecord).IsUnique().HasDatabaseName("UX_TrafficGuards_ActiveRecord")
+        guards.HasIndex(x => x.NormalizedEntrypoint).IsUnique().HasDatabaseName("UX_TrafficGuards_ActiveEntrypoint")
             .HasFilter("\"State\" IN ('Active', 'Uncertain')");
         guards.HasIndex(x => x.DeploymentId).HasDatabaseName("IX_TrafficGuards_Deployment")
             .HasFilter("\"State\" IN ('Active', 'Uncertain')");

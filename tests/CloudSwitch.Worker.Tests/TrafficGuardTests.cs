@@ -19,6 +19,14 @@ public sealed class TrafficGuardTests
     }
 
     [Theory]
+    [InlineData(" CloudFlare-DNS ", "Zone.Example.Test.", "APP.EXAMPLE.COM.", "cloudflare-dns|zone.example.test|app.example.com")]
+    [InlineData("cloudflare-dns", null, "api.example.com", "cloudflare-dns||api.example.com")]
+    [InlineData("simulation", "", "API.EXAMPLE.COM", "simulation||api.example.com")]
+    public void Traffic_guard_normalization_includes_provider_zone_and_record(
+        string provider, string? zone, string record, string expected)
+        => Assert.Equal(expected, TrafficGuard.NormalizeEntrypoint(provider, zone, record));
+
+    [Theory]
     [InlineData("")]
     [InlineData("   ")]
     public void Traffic_guard_normalization_rejects_empty_or_whitespace(string invalid)
@@ -48,6 +56,7 @@ public sealed class TrafficGuardTests
         Assert.Equal("zone-ref-123", guard.ZoneReference);
         Assert.Equal("app.example.com.", guard.RecordName);
         Assert.Equal("app.example.com", guard.NormalizedRecord);
+        Assert.Equal("cloudflare|zone-ref-123|app.example.com", guard.NormalizedEntrypoint);
         Assert.Equal(now, guard.CreatedAt);
         Assert.Null(guard.ClearedAt);
         Assert.Null(guard.ClearedBy);

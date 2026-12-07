@@ -15,6 +15,7 @@ public sealed class TrafficGuard
     public string? ZoneReference { get; private set; }
     public string RecordName { get; private set; } = string.Empty;
     public string NormalizedRecord { get; private set; } = string.Empty;
+    public string NormalizedEntrypoint { get; private set; } = string.Empty;
     public Guid ActiveJobId { get; private set; }
     public TrafficGuardState State { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
@@ -29,6 +30,13 @@ public sealed class TrafficGuard
     {
         DomainGuard.Require(!string.IsNullOrWhiteSpace(recordName), "Record name is required.");
         return recordName.Trim().TrimEnd('.').ToLowerInvariant();
+    }
+
+    public static string NormalizeEntrypoint(string provider, string? zoneReference, string recordName)
+    {
+        DomainGuard.Require(!string.IsNullOrWhiteSpace(provider), "Traffic provider is required.");
+        static string NormalizeScope(string? value) => value?.Trim().TrimEnd('.').ToLowerInvariant() ?? "";
+        return $"{NormalizeScope(provider)}|{NormalizeScope(zoneReference)}|{NormalizeRecord(recordName)}";
     }
 
     public static TrafficGuard Create(
@@ -53,6 +61,7 @@ public sealed class TrafficGuard
             ZoneReference = zoneReference?.Trim(),
             RecordName = validRecord.Trim(),
             NormalizedRecord = normalized,
+            NormalizedEntrypoint = NormalizeEntrypoint(validProvider, zoneReference, validRecord),
             ActiveJobId = activeJobId,
             State = TrafficGuardState.Active,
             CreatedAt = now,

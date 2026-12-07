@@ -118,6 +118,35 @@ public sealed class PersistenceTests(DatabaseFixture fixture)
     }
 
     [DatabaseFact]
+    public async Task Same_record_can_have_active_guards_for_different_zone_identities()
+    {
+        using var client = Client("zone-guard-" + Guid.NewGuid());
+        var userId = await UserIdAsync(client);
+        var recordName = $"shared-zones-{Guid.NewGuid():N}.example.test";
+        var submittedJobs = new List<Guid>();
+        foreach (var zone in new[] { "zone-one.example.test", "zone-two.example.test" })
+        {
+            var input = Definition(userId) with { Definition = Definition(userId).Definition with
+            {
+                Traffic = new TrafficConfiguration { Driver = "simulation", RecordName = recordName, ZoneReference = zone }
+            } };
+            using var created = await client.PostAsJsonAsync("/api/v1/deployments", input);
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            var deployment = (await created.Content.ReadFromJsonAsync<DeploymentResponse>())!;
+            var target = await CreateTargetAsync(client, deployment.Id);
+            using var submitted = await SubmitAsync(client, deployment.Id, target.Id, "zone-" + zone);
+            Assert.Equal(HttpStatusCode.Accepted, submitted.StatusCode);
+            submittedJobs.Add(deployment.Id);
+        }
+
+        await using var db = fixture.CreateDb();
+        var guards = await db.TrafficGuards.Where(item => submittedJobs.Contains(item.DeploymentId)).ToListAsync();
+        Assert.Equal(2, guards.Count);
+        Assert.Equal(2, guards.Select(item => item.NormalizedEntrypoint).Distinct().Count());
+        Assert.All(guards, item => Assert.Equal(Domain.TrafficGuardState.Active, item.State));
+    }
+
+    [DatabaseFact]
     public async Task Tagged_image_and_registry_vault_reference_reach_the_agreed_snapshot()
     {
         using var client = Client();

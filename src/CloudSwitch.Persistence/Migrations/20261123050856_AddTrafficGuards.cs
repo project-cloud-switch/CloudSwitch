@@ -21,6 +21,7 @@ namespace CloudSwitch.Persistence.Migrations
                     ZoneReference = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
                     RecordName = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
                     NormalizedRecord = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
+                    NormalizedEntrypoint = table.Column<string>(type: "character varying(642)", maxLength: 642, nullable: false),
                     ActiveJobId = table.Column<Guid>(type: "uuid", nullable: false),
                     State = table.Column<string>(type: "character varying(16)", maxLength: 16, nullable: false),
                     CreatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
@@ -59,9 +60,9 @@ namespace CloudSwitch.Persistence.Migrations
                 filter: "\"State\" IN ('Active', 'Uncertain')");
 
             migrationBuilder.CreateIndex(
-                name: "UX_TrafficGuards_ActiveRecord",
+                name: "UX_TrafficGuards_ActiveEntrypoint",
                 table: "TrafficGuards",
-                column: "NormalizedRecord",
+                column: "NormalizedEntrypoint",
                 unique: true,
                 filter: "\"State\" IN ('Active', 'Uncertain')");
         }

@@ -360,6 +360,11 @@ namespace CloudSwitch.Persistence.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
 
+                    b.Property<string>("NormalizedEntrypoint")
+                        .IsRequired()
+                        .HasMaxLength(642)
+                        .HasColumnType("character varying(642)");
+
                     b.Property<string>("Provider")
                         .IsRequired()
                         .HasMaxLength(128)
@@ -390,9 +395,9 @@ namespace CloudSwitch.Persistence.Migrations
                         .HasDatabaseName("IX_TrafficGuards_Deployment")
                         .HasFilter("\"State\" IN ('Active', 'Uncertain')");
 
-                    b.HasIndex("NormalizedRecord")
+                    b.HasIndex("NormalizedEntrypoint")
                         .IsUnique()
-                        .HasDatabaseName("UX_TrafficGuards_ActiveRecord")
+                        .HasDatabaseName("UX_TrafficGuards_ActiveEntrypoint")
                         .HasFilter("\"State\" IN ('Active', 'Uncertain')");
 
                     b.ToTable("TrafficGuards", t =>

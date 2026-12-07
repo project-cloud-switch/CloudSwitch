@@ -60,13 +60,14 @@ public sealed class JobSubmissionService(
         if (await jobs.HasActiveAsync(deployment.Id, ct))
             throw Reject(RejectionKind.Conflict, "active_job_exists", "A migration is already active for this deployment.");
 
-        var recordName = deployment.Definition.Traffic.RecordName;
-        var normalizedRecord = TrafficGuard.NormalizeRecord(recordName);
+        var traffic = deployment.Definition.Traffic;
+        var recordName = traffic.RecordName;
+        var normalizedEntrypoint = TrafficGuard.NormalizeEntrypoint(traffic.Driver, traffic.ZoneReference, recordName);
 
         if (database.Database.IsNpgsql())
         {
             await database.Database.ExecuteSqlInterpolatedAsync(
-                $"SELECT pg_advisory_xact_lock(hashtextextended({normalizedRecord}, 0))", ct);
+                $"SELECT pg_advisory_xact_lock(hashtextextended({normalizedEntrypoint}, 0))", ct);
         }
 
         var target = await targets.FindAsync(deployment.Id, command.TargetConfigurationId, ct)
@@ -92,7 +93,7 @@ public sealed class JobSubmissionService(
             }
 
         var trafficGuard = await database.TrafficGuards
-            .Where(g => (g.NormalizedRecord == normalizedRecord || g.DeploymentId == deployment.Id)
+            .Where(g => (g.NormalizedEntrypoint == normalizedEntrypoint || g.DeploymentId == deployment.Id)
                 && (g.State == TrafficGuardState.Active || g.State == TrafficGuardState.Uncertain))
             .FirstOrDefaultAsync(ct);
         if (trafficGuard is not null)

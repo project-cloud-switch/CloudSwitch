@@ -119,6 +119,10 @@ public sealed class WorkerPersistenceTests(DatabaseFixture fixture)
         var runtime = await db.Runtimes.SingleAsync(item => item.DeploymentId == request.DeploymentId);
         Assert.Equal(1, runtime.Revision);
         Assert.Equal(actual.TargetEndpoint, runtime.Endpoint);
+        var guard = await db.TrafficGuards.SingleAsync(item => item.DeploymentId == request.DeploymentId);
+        Assert.Equal(Domain.TrafficGuardState.Cleared, guard.State);
+        Assert.NotNull(guard.ClearedAt);
+        Assert.Equal("system", guard.ClearedBy);
         foreach (var progress in history)
         {
             var outgoing = await db.Set<OutboxMessage>().SingleAsync(message => message.MessageId == progress.EventId);

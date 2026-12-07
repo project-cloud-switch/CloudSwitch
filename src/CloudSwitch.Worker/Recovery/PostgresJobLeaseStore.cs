@@ -33,10 +33,11 @@ public sealed class PostgresJobLeaseStore(IServiceScopeFactory scopes, Microsoft
                 uncertain ? Domain.MigrationPhase.TrafficCutover : job.Phase,
                 uncertain ? Domain.CutoverOutcome.Uncertain : job.Cutover,
                 job.TargetEndpoint, "RETRY_LIMIT_EXHAUSTED", "The job requires manual recovery after exhausting its retry limit.", now);
-            var recordName = job.Request.Specification.Migration?.Traffic.RecordName;
-            var normalizedRecord = !string.IsNullOrWhiteSpace(recordName) ? Domain.TrafficGuard.NormalizeRecord(recordName) : null;
+            var traffic = job.Request.Specification.Migration?.Traffic;
+            var recordName = traffic?.RecordName;
+            var normalizedEntrypoint = traffic is null ? null : Domain.TrafficGuard.NormalizeEntrypoint(traffic.Driver, traffic.ZoneReference, traffic.RecordName);
             var guard = await db.TrafficGuards
-                .Where(g => g.ActiveJobId == job.Id || (normalizedRecord != null && g.NormalizedRecord == normalizedRecord && g.State == Domain.TrafficGuardState.Uncertain))
+                .Where(g => g.ActiveJobId == job.Id || (normalizedEntrypoint != null && g.NormalizedEntrypoint == normalizedEntrypoint && g.State == Domain.TrafficGuardState.Uncertain))
                 .FirstOrDefaultAsync(cancellationToken);
             if (uncertain)
             {
@@ -114,19 +115,21 @@ public sealed class PostgresJobLeaseStore(IServiceScopeFactory scopes, Microsoft
             else
                 runtime.Activate(migration.Target.Provider, endpoint, now);
 
-            var recordName = job.Request.Specification.Migration?.Traffic.RecordName;
-            var normalizedRecord = !string.IsNullOrWhiteSpace(recordName) ? Domain.TrafficGuard.NormalizeRecord(recordName) : null;
+            var traffic = job.Request.Specification.Migration?.Traffic;
+            var recordName = traffic?.RecordName;
+            var normalizedEntrypoint = traffic is null ? null : Domain.TrafficGuard.NormalizeEntrypoint(traffic.Driver, traffic.ZoneReference, traffic.RecordName);
             var guard = await db.TrafficGuards
-                .Where(g => g.ActiveJobId == job.Id || (normalizedRecord != null && g.NormalizedRecord == normalizedRecord && g.State != Domain.TrafficGuardState.Cleared))
+                .Where(g => g.ActiveJobId == job.Id || (normalizedEntrypoint != null && g.NormalizedEntrypoint == normalizedEntrypoint && g.State != Domain.TrafficGuardState.Cleared))
                 .FirstOrDefaultAsync(cancellationToken);
             guard?.Clear("system", "Migration completed and entrypoint verified successfully.", now);
         }
         else if (status == JobStatus.Failed)
         {
-            var recordName = job.Request.Specification.Migration?.Traffic.RecordName;
-            var normalizedRecord = !string.IsNullOrWhiteSpace(recordName) ? Domain.TrafficGuard.NormalizeRecord(recordName) : null;
+            var traffic = job.Request.Specification.Migration?.Traffic;
+            var recordName = traffic?.RecordName;
+            var normalizedEntrypoint = traffic is null ? null : Domain.TrafficGuard.NormalizeEntrypoint(traffic.Driver, traffic.ZoneReference, traffic.RecordName);
             var guard = await db.TrafficGuards
-                .Where(g => g.ActiveJobId == job.Id || (normalizedRecord != null && g.NormalizedRecord == normalizedRecord && g.State == Domain.TrafficGuardState.Uncertain))
+                .Where(g => g.ActiveJobId == job.Id || (normalizedEntrypoint != null && g.NormalizedEntrypoint == normalizedEntrypoint && g.State == Domain.TrafficGuardState.Uncertain))
                 .FirstOrDefaultAsync(cancellationToken);
             if (cutover is CutoverOutcome.Applied or CutoverOutcome.Uncertain)
             {
