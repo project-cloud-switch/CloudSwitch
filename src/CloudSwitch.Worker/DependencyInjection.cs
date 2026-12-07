@@ -38,7 +38,9 @@ public static class DependencyInjection
         services.AddOptions<WorkerOptions>().Bind(configuration.GetSection("Worker")).ValidateDataAnnotations().ValidateOnStart();
         services.AddOptions<DoctorOptions>().Bind(configuration.GetSection("Doctor"));
         services.AddOptions<HttpHealthProberOptions>().Bind(configuration.GetSection("Probing"));
-
+        services.AddOptions<AccessOptions>().Bind(configuration.GetSection("Access")).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<AccessOptions>, AccessOptionsValidator>();
+        services.AddOptions<SourceOptions>().Bind(configuration.GetSection("Sources")).ValidateOnStart();
         services.AddDbContext<CloudSwitchDbContext>(options => options.UseNpgsql(connection));
 
         // Shared persistence services for Doctor and TrafficGuard reconciliation

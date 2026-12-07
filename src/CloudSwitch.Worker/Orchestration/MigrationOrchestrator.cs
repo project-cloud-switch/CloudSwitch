@@ -1,5 +1,7 @@
 using CloudSwitch.Contracts;
 using CloudSwitch.Contracts.Events;
+using CloudSwitch.Persistence;
+using CloudSwitch.Persistence.Diagnostics;
 using CloudSwitch.Worker.Infrastructure;
 using CloudSwitch.Worker.Recovery;
 using Microsoft.Extensions.Logging;
@@ -13,7 +15,8 @@ public sealed class MigrationOrchestrator(
     ITrafficRoutingService routing,
     IJobLeaseStore store,
     IOptions<WorkerOptions> options,
-    ILogger<MigrationOrchestrator> logger) : IMigrationOrchestrator
+    ILogger<MigrationOrchestrator> logger,
+    IOptions<AccessOptions>? access = null) : IMigrationOrchestrator
 {
     private readonly string workerId = $"{Environment.MachineName}:{Guid.NewGuid():N}";
 
@@ -85,6 +88,13 @@ public sealed class MigrationOrchestrator(
                 || string.IsNullOrWhiteSpace(specification.EntrypointDomain) || string.IsNullOrWhiteSpace(specification.TrafficRoutingProvider))
                 return await FailAsync("MISSING_MIGRATION_SNAPSHOT", "A complete migration snapshot is required.");
 
+            var traffic = specification.EntrypointDomain is not null && specification.TrafficRoutingProvider is not null
+                ? new CloudSwitch.Persistence.Domain.TrafficConfiguration(specification.TrafficRoutingProvider,
+                    specification.EntrypointDomain!, specification.TrafficZoneReference, specification.TrafficCredentialReference)
+                : null;
+            if (ReferenceAccess.FindDenied(request.UserId, ReferenceAccess.Collect(specification), traffic,
+                    access?.Value ?? new AccessOptions(), "traffic") is not null)
+                return await FailAsync("REFERENCE_ACCESS_DENIED", "A frozen credential or DNS reference is no longer permitted for this account.");
             if (settings.Simulation && (specification.Provider != "local" || specification.TerraformModule != "local-stateless-v1:local-simulation-v1"))
                 return await FailAsync("SIMULATION_TARGET_REQUIRED", "Simulation accepts only the approved local target module.");
 
@@ -171,7 +181,7 @@ public sealed class MigrationOrchestrator(
             {
                 // Inspect routing state to detect whether cutover already converged or is in conflict
                 var inspected = await routing.InspectAsync(
-                    specification.EntrypointDomain,
+                    specification.EntrypointDomain!,
                     endpoint.ToString(),
                     specification.TrafficRoutingProvider,
                     stepLinked.Token);
@@ -187,7 +197,7 @@ public sealed class MigrationOrchestrator(
                 {
                     // CONVERGED: External DNS already points to verified target endpoint
                     logger.LogInformation("Traffic routing already converged for {Domain} -> {Target}.",
-                        specification.EntrypointDomain, endpoint);
+                        specification.EntrypointDomain!, endpoint);
                     cutover = CutoverOutcome.Applied;
                 }
                 else
@@ -197,7 +207,7 @@ public sealed class MigrationOrchestrator(
                     await RecordAsync(JobStatus.Running);
 
                     var switched = await routing.CutoverAsync(
-                        specification.EntrypointDomain,
+                        specification.EntrypointDomain!,
                         endpoint.ToString(),
                         specification.TrafficRoutingProvider,
                         stepLinked.Token);
@@ -219,7 +229,7 @@ public sealed class MigrationOrchestrator(
             using (var stepLinked = CancellationTokenSource.CreateLinkedTokenSource(execution.Token, phaseCts.Token))
             {
                 var verified = await routing.VerifyEntrypointAsync(
-                    specification.EntrypointDomain,
+                    specification.EntrypointDomain!,
                     specification.HealthCheck.Path,
                     stepLinked.Token);
 
@@ -247,21 +257,23 @@ public sealed class MigrationOrchestrator(
         }
         catch (Exception error) when (error is LeaseLostException || leaseLostFlag)
         {
-            logger.LogWarning("Execution stopped after losing the lease for JobId={JobId}.", request.JobId);
+            logger.LogWarning(
+                "Execution stopped after losing the lease for JobId={JobId} CorrelationId={CorrelationId}.",
+                request.JobId, request.CorrelationId);
             return MigrationOutcome.Failed(phase, "LEASE_LOST", "Job ownership changed; execution stopped.", sequence, endpoint?.ToString());
         }
-        catch (OperationCanceledException) when (execution.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             if (phase == MigrationPhase.TrafficCutover)
-            {
                 return await FailAsync("CUTOVER_TIMEOUT",
                     $"Traffic cutover timed out after {settings.PhaseTimeoutSeconds}s. State is uncertain; reconciliation required.");
-            }
             return await FailAsync("PHASE_TIMEOUT", $"Phase {phase} timed out after {settings.PhaseTimeoutSeconds}s.");
         }
-        catch (Exception)
+        catch (Exception error)
         {
-            logger.LogError("Unexpected migration failure for JobId={JobId} at Phase={Phase}.", request.JobId, phase);
+            logger.LogError(
+                "Unexpected migration failure for JobId={JobId} CorrelationId={CorrelationId} Phase={Phase} Category={Category}.",
+                request.JobId, request.CorrelationId, phase, SafeDiagnostics.Categorize(error));
             return await FailAsync("UNHANDLED_EXECUTION_ERROR", "An unexpected execution failure occurred. Diagnostics were redacted.");
         }
         finally
@@ -292,9 +304,11 @@ public sealed class MigrationOrchestrator(
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
-        catch (Exception)
+        catch (Exception error)
         {
-            logger.LogWarning("Lease renewal failed for JobId={JobId}; execution is stopping.", lease.JobId);
+            logger.LogWarning(
+                "Lease renewal failed for JobId={JobId} CorrelationId={CorrelationId} Category={Category}; execution is stopping.",
+                lease.JobId, lease.Request.CorrelationId, SafeDiagnostics.Categorize(error));
             onLeaseLost();
             await execution.CancelAsync();
         }

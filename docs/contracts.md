@@ -45,8 +45,9 @@ The migration request and progress contracts are finalized per [deployment-reque
   - Pinned container image (with tag or sha256 digest), `ContainerPort`, `ImagePullSecretReference` (Vault reference).
   - Compute resources: `CpuCores` and `MemoryMb`.
   - Non-secret `Env` dictionary and `SecretReferences` dictionary (`vault://path#key`). Zero plaintext credentials in broker messages or logs.
-  - Target cloud infrastructure: `TargetConfigurationId` (PostgreSQL reference) and approved `TerraformModule`.
-  - Verification & cutover: `HealthCheck` (`HealthCheckPolicy`), `EntrypointDomain`, and `TrafficRoutingProvider`.
+  - Target cloud infrastructure: `TargetConfigurationId`, `TargetConfigurationRevision` and approved `TerraformModule`.
+  - Additive frozen execution inputs: `TargetModuleSource`, `TargetModuleRevision`, `TargetInputs`, `TargetSecretReferences`, `TrafficZoneReference`, `TrafficCredentialReference`, `SourceProvider`, `SourceEndpoint`, `SourceRuntimeRevision` and `ConfigurationRevision`.
+  - Verification & cutover: `HealthCheck` (`HealthCheckPolicy`), `EntrypointDomain`, and `TrafficRoutingProvider`. Target health responses must report the expected pinned application identity (`containerImage#targetConfigurationId/targetRevision`, or the pinned image for legacy snapshots) through `X-CloudSwitch-Revision`, `X-App-Revision`, ETag or JSON `revision`; HTTP 200 without identity is not accepted.
 - `JobStatusChanged`: carries strictly monotonic per-job `Sequence`, `Attempt`, `PreviousStatus`, `Status`, `Phase` (`MigrationPhase`: `Pending`, `Provisioning`, `TargetValidation`, `TrafficCutover`, `EntrypointVerification`, `Completed`), direct `TargetEndpoint`, and sanitized `ErrorCode` / `ErrorMessage`.
 - Out-of-band autonomy: Worker executes provisioning and verification entirely from this snapshot; runtime calls to the failed source cloud are prohibited.
 
@@ -66,4 +67,4 @@ Credentials are referenced, never embedded. Services validate inputs and ownersh
 
 Deployer replicas share the request queue. Notifications has separate health/status queues; it does not compete with Deployer for requests. Create bindings before publishing; configure bounded retries and error queues in each service.
 
-Tests verify JSON compatibility, message identities, delivery and correlation using MassTransit 8.5.8. Optional isolated PostgreSQL/RabbitMQ tests cover API outbox delivery to Worker, persisted progress, transactional rollback and lease fencing. Local execution uses deterministic simulation adapters. Cloud provisioning and real probe/DNS adapters remain pending.
+Tests verify JSON compatibility, message identities, delivery and correlation using MassTransit 8.5.8. Optional isolated PostgreSQL/RabbitMQ tests cover API outbox delivery to Worker, Doctor monitoring, automatic recovery, persisted progress, transactional rollback and lease fencing. Local execution uses deterministic simulation adapters. Bounded HTTP probing is implemented; real cloud provisioning and DNS routing remain pending, and real execution mode is disabled.

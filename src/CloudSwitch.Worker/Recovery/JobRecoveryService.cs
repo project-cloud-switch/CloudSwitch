@@ -1,3 +1,4 @@
+using CloudSwitch.Persistence.Diagnostics;
 using CloudSwitch.Worker.Orchestration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -16,7 +17,6 @@ public sealed class JobRecoveryService(IJobLeaseStore store, IMigrationOrchestra
 
         var maxConcurrency = Math.Max(1, options.Value.MaxConcurrentRecoveries);
         using var semaphore = new SemaphoreSlim(maxConcurrency, maxConcurrency);
-
         var tasks = requests.Select(async request =>
         {
             await semaphore.WaitAsync(cancellationToken);
@@ -25,21 +25,18 @@ public sealed class JobRecoveryService(IJobLeaseStore store, IMigrationOrchestra
                 cancellationToken.ThrowIfCancellationRequested();
                 await orchestrator.ExecuteMigrationAsync(request, cancellationToken);
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception error)
             {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Isolated recovery failure for JobId={JobId}, DeploymentId={DeploymentId}. Continuing recovery scan.",
-                    request.JobId, request.DeploymentId);
+                logger.LogError(
+                    "Isolated recovery failure for JobId={JobId} CorrelationId={CorrelationId} Category={Category}. Continuing recovery scan.",
+                    request.JobId, request.CorrelationId, SafeDiagnostics.Categorize(error));
             }
             finally
             {
                 semaphore.Release();
             }
         });
-
         await Task.WhenAll(tasks);
     }
 
@@ -53,9 +50,11 @@ public sealed class JobRecoveryService(IJobLeaseStore store, IMigrationOrchestra
                 await RecoverStaleJobsAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
-            catch (Exception)
+            catch (Exception error)
             {
-                logger.LogError("Stale job recovery failed; it will retry on the next scan.");
+                logger.LogError(
+                    "Stale job recovery scan failed; it will retry on the next scan. category={Category}.",
+                    SafeDiagnostics.Categorize(error));
             }
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));

@@ -20,7 +20,7 @@ See the [architecture diagram and event flow](docs/architecture.md).
 
 ## Project status
 
-The API supports Keycloak authentication, deployment/target configuration, recovery policies, health reads and durable migration job submission through a PostgreSQL outbox. Worker consumes RabbitMQ requests, persists fenced leases and progress in PostgreSQL, and publishes status through the transactional outbox. Its provisioning, health and traffic adapters currently simulate execution. Doctor monitoring, real cloud adapters and Notifications/SignalR remain pending.
+The API supports Keycloak authentication, deployment/target configuration, recovery policies, health reads and durable migration job submission through a PostgreSQL outbox. Worker consumes RabbitMQ requests, persists fenced leases and progress in PostgreSQL, and publishes status through the transactional outbox. It includes bounded Doctor HTTP monitoring and target probing. Migration provisioning and traffic adapters still use explicit simulation; real cloud provisioning and DNS routing remain pending, and real execution mode is disabled. Notifications/SignalR remain pending.
 
 ## Run the API locally
 

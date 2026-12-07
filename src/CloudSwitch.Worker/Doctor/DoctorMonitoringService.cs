@@ -24,9 +24,11 @@ public sealed class DoctorMonitoringService(
         var submission = scope.ServiceProvider.GetRequiredService<JobSubmissionService>();
         var publisher = scope.ServiceProvider.GetRequiredService<IPublishEndpoint>();
 
-        var enabledDeployments = await db.Deployments
-            .Where(d => d.Definition.MonitoringEnabled && !d.IsDeleted)
-            .ToListAsync(cancellationToken);
+        var enabledDeployments = (await db.Deployments
+            .Where(d => !d.IsDeleted)
+            .ToListAsync(cancellationToken))
+            .Where(d => d.Definition.MonitoringEnabled)
+            .ToList();
 
         var now = DateTimeOffset.UtcNow;
 
@@ -139,7 +141,7 @@ public sealed class DoctorMonitoringService(
         {
             db.Health.Add(HealthObservation.Record(
                 deployment.Id,
-                deployment.Revision,
+                deployment.ObservationRevision,
                 runtimeRevision,
                 nextSequence,
                 nextStatus,
@@ -151,7 +153,7 @@ public sealed class DoctorMonitoringService(
         else
         {
             observation.Update(
-                deployment.Revision,
+                deployment.ObservationRevision,
                 runtimeRevision,
                 nextSequence,
                 nextStatus,

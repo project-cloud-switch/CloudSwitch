@@ -7,7 +7,7 @@ using CloudSwitch.Worker.Doctor;
 using CloudSwitch.Worker.Probing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xunit;
 using Domain = CloudSwitch.Persistence.Domain;
@@ -36,20 +36,29 @@ public sealed class DoctorMonitoringIntegrationTests(DatabaseFixture fixture)
         update.Headers.TryAddWithoutValidation("If-Match", "\"1\"");
         using var updated = await client.SendAsync(update);
         Assert.Equal(System.Net.HttpStatusCode.OK, updated.StatusCode);
-
+        await using (var before = fixture.CreateDb())
+        {
+            var persisted = await before.Deployments.SingleAsync(item => item.Id == deployment.Id);
+            Assert.True(persisted.Definition.MonitoringEnabled);
+            Assert.False(persisted.IsDeleted);
+            Assert.Equal(Domain.RecoveryMode.Automatic, persisted.Definition.Recovery.Mode);
+        }
+        var logger = new CaptureLogger();
         var doctor = new DoctorMonitoringService(
             fixture.Factory.Services.GetRequiredService<IServiceScopeFactory>(),
-            new FailedProber(), Options.Create(new DoctorOptions()), NullLogger<DoctorMonitoringService>.Instance);
+            new FailedProber(), Options.Create(new DoctorOptions()), logger);
         await doctor.PollDeploymentsOnceAsync();
         await doctor.PollDeploymentsOnceAsync();
         await doctor.PollDeploymentsOnceAsync();
 
         await using var db = fixture.CreateDb();
+        var health = await db.Health.SingleOrDefaultAsync(item => item.DeploymentId == deployment.Id);
+        Assert.True(health is not null, $"Health was not recorded. {string.Join("\n", logger.Messages)}");
         var job = await db.Jobs.SingleOrDefaultAsync(item => item.DeploymentId == deployment.Id);
+        Assert.True(job is not null, $"Health={health.Status}, revision={health.ConfigurationRevision}, sequence={health.Sequence}. {string.Join("\n", logger.Messages)}");
         Assert.NotNull(job);
         Assert.Equal(Domain.JobTrigger.Automatic, job.Trigger);
         Assert.NotNull(job.IncidentId);
-        var health = await db.Health.SingleAsync(item => item.DeploymentId == deployment.Id);
         Assert.Equal(Domain.DeploymentHealthStatus.Unhealthy, health.Status);
         Assert.Equal(job.IncidentId, health.IncidentId);
         Assert.Single(db.TrafficGuards.Where(item => item.ActiveJobId == job.Id));
@@ -57,6 +66,16 @@ public sealed class DoctorMonitoringIntegrationTests(DatabaseFixture fixture)
 
         await doctor.PollDeploymentsOnceAsync();
         Assert.Equal(1, await db.Jobs.CountAsync(item => item.DeploymentId == deployment.Id));
+    }
+
+    private sealed class CaptureLogger : ILogger<DoctorMonitoringService>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => Messages.Add(formatter(state, exception) + exception?.ToString());
     }
 
     private sealed class FailedProber : IHttpHealthProber

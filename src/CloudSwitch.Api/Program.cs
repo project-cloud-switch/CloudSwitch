@@ -7,10 +7,12 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using CloudSwitch.Persistence.Diagnostics;
 
 var migrateOnly = args.Contains("--migrate");
 var builder = WebApplication.CreateBuilder(args.Where(arg => arg != "--migrate").ToArray());
-
+builder.Logging.AddSafeConsole();
 builder.Services.AddProblemDetails(options =>
     options.CustomizeProblemDetails = context =>
         context.ProblemDetails.Extensions["traceId"] = context.HttpContext.TraceIdentifier);
@@ -21,6 +23,11 @@ builder.Services.AddControllers(options =>
         options.Filters.Add(new ProducesResponseTypeAttribute(typeof(ProblemDetails), status, "application/problem+json"));
 });
 builder.Services.Configure<EndpointOptions>(builder.Configuration.GetSection("Endpoints"));
+builder.Services.Configure<JsonOptions>(options =>
+    options.JsonSerializerOptions.UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow);
+builder.Services.AddOptions<AccessOptions>().Bind(builder.Configuration.GetSection("Access")).ValidateOnStart();
+builder.Services.AddSingleton<IValidateOptions<AccessOptions>, AccessOptionsValidator>();
+builder.Services.AddOptions<SourceOptions>().Bind(builder.Configuration.GetSection("Sources")).ValidateOnStart();
 builder.Services.AddApiAuthentication(builder.Configuration, builder.Environment);
 builder.Services.AddApiRateLimiting(builder.Configuration);
 builder.Services.AddApiInfrastructure(builder.Configuration);
