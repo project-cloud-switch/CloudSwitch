@@ -101,6 +101,17 @@ public sealed class MigrationOrchestrator(
             if (cutover is CutoverOutcome.Applied or CutoverOutcome.Uncertain)
                 return await FailAsync("UNCERTAIN_CUTOVER_STATE", "Interrupted traffic cutover requires manual reconciliation.");
 
+            RoutingExecutionContext RoutingContext() => new()
+            {
+                JobId = request.JobId,
+                DeploymentId = request.DeploymentId,
+                UserId = request.UserId,
+                FencingToken = lease.FencingToken,
+                StateFingerprint = fingerprint,
+                ExpectedApplicationIdentity = ApplicationIdentity.For(specification),
+                Specification = specification
+            };
+
             // =========================================================================
             // BOUNDARY 1: Infrastructure Provisioning & State Reconciliation
             // =========================================================================
@@ -184,7 +195,7 @@ public sealed class MigrationOrchestrator(
                     specification.EntrypointDomain!,
                     endpoint.ToString(),
                     specification.TrafficRoutingProvider,
-                    stepLinked.Token);
+                    RoutingContext(), stepLinked.Token);
 
                 if (inspected.IsConflict)
                 {
@@ -210,7 +221,7 @@ public sealed class MigrationOrchestrator(
                         specification.EntrypointDomain!,
                         endpoint.ToString(),
                         specification.TrafficRoutingProvider,
-                        stepLinked.Token);
+                        RoutingContext(), stepLinked.Token);
 
                     if (!switched.IsSuccess)
                         return await FailAsync("TRAFFIC_CUTOVER_FAILED", "Traffic cutover requires manual reconciliation.");
@@ -231,7 +242,7 @@ public sealed class MigrationOrchestrator(
                 var verified = await routing.VerifyEntrypointAsync(
                     specification.EntrypointDomain!,
                     specification.HealthCheck.Path,
-                    stepLinked.Token);
+                    RoutingContext(), stepLinked.Token);
 
                 if (!verified.IsSuccess)
                     return await FailAsync("ENTRYPOINT_VERIFICATION_FAILED", "Public entrypoint verification failed.");

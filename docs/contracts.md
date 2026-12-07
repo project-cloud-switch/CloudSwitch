@@ -49,7 +49,7 @@ The migration request and progress contracts are finalized per [deployment-reque
   - Additive frozen execution inputs: `TargetModuleSource`, `TargetModuleRevision`, `TargetInputs`, `TargetSecretReferences`, `TrafficZoneReference`, `TrafficCredentialReference`, `SourceProvider`, `SourceEndpoint`, `SourceRuntimeRevision` and `ConfigurationRevision`.
   - Verification & cutover: `HealthCheck` (`HealthCheckPolicy`), `EntrypointDomain`, and `TrafficRoutingProvider`. Target health responses must report the expected pinned application identity (`containerImage#targetConfigurationId/targetRevision`, or the pinned image for legacy snapshots) through `X-CloudSwitch-Revision`, `X-App-Revision`, ETag or JSON `revision`; HTTP 200 without identity is not accepted.
 - `JobStatusChanged`: carries strictly monotonic per-job `Sequence`, `Attempt`, `PreviousStatus`, `Status`, `Phase` (`MigrationPhase`: `Pending`, `Provisioning`, `TargetValidation`, `TrafficCutover`, `EntrypointVerification`, `Completed`), direct `TargetEndpoint`, and sanitized `ErrorCode` / `ErrorMessage`.
-- Out-of-band autonomy: Worker executes provisioning and verification entirely from this snapshot; runtime calls to the failed source cloud are prohibited.
+- Out-of-band autonomy: Worker executes provisioning and verification entirely from this snapshot; runtime calls to the failed source cloud are prohibited. Worker-internal provisioning, reconciliation and routing boundaries also receive job/user ownership, fencing token, state fingerprint and expected application identity without changing the transport contract.
 
 ## Messaging rules
 

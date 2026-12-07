@@ -116,12 +116,14 @@ public sealed class JobRecoveryTests
     private sealed class CountingRouting : ITrafficRoutingService
     {
         public int CutoverCalls { get; private set; }
-        public Task<RoutingResult> CutoverAsync(string domain, string endpoint, string? provider, CancellationToken cancellationToken = default)
+        public Task<RoutingResult> CutoverAsync(string domain, string endpoint, string? provider,
+            RoutingExecutionContext execution, CancellationToken cancellationToken = default)
         {
             CutoverCalls++;
             return Task.FromResult(RoutingResult.Success($"https://{domain}"));
         }
-        public Task<RoutingResult> VerifyEntrypointAsync(string domain, string path, CancellationToken cancellationToken = default)
+        public Task<RoutingResult> VerifyEntrypointAsync(string domain, string path,
+            RoutingExecutionContext execution, CancellationToken cancellationToken = default)
             => Task.FromResult(RoutingResult.Success($"https://{domain}"));
     }
 

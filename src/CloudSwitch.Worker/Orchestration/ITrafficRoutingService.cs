@@ -1,4 +1,17 @@
+using CloudSwitch.Contracts;
+
 namespace CloudSwitch.Worker.Orchestration;
+
+public sealed record RoutingExecutionContext
+{
+    public required Guid JobId { get; init; }
+    public required Guid DeploymentId { get; init; }
+    public required Guid UserId { get; init; }
+    public required long FencingToken { get; init; }
+    public string? StateFingerprint { get; init; }
+    public required string ExpectedApplicationIdentity { get; init; }
+    public required DeploymentSpecification Specification { get; init; }
+}
 
 public sealed record RoutingResult
 {
@@ -67,6 +80,7 @@ public interface ITrafficRoutingService
         string domain,
         string expectedTargetEndpoint,
         string? provider,
+        RoutingExecutionContext execution,
         CancellationToken cancellationToken = default)
         => Task.FromResult(RoutingInspectionResult.PointsToSource("http://source.example.com"));
 
@@ -74,11 +88,13 @@ public interface ITrafficRoutingService
         string domain,
         string targetEndpoint,
         string? provider,
+        RoutingExecutionContext execution,
         CancellationToken cancellationToken = default);
 
     Task<RoutingResult> VerifyEntrypointAsync(
         string domain,
         string healthPath,
+        RoutingExecutionContext execution,
         CancellationToken cancellationToken = default);
 }
 
@@ -112,6 +128,7 @@ public sealed class DeterministicTrafficRoutingService : ITrafficRoutingService
         string domain,
         string expectedTargetEndpoint,
         string? provider,
+        RoutingExecutionContext execution,
         CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)
@@ -137,6 +154,7 @@ public sealed class DeterministicTrafficRoutingService : ITrafficRoutingService
         string domain,
         string targetEndpoint,
         string? provider,
+        RoutingExecutionContext execution,
         CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)
@@ -152,6 +170,7 @@ public sealed class DeterministicTrafficRoutingService : ITrafficRoutingService
     public Task<RoutingResult> VerifyEntrypointAsync(
         string domain,
         string healthPath,
+        RoutingExecutionContext execution,
         CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)

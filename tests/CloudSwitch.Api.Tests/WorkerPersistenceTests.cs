@@ -131,6 +131,41 @@ public sealed class WorkerPersistenceTests(DatabaseFixture fixture)
     }
 
     [DatabaseFact]
+    public async Task Execution_uses_frozen_target_after_current_target_changes_and_soft_delete_with_multiple_provider_targets()
+    {
+        using var client = Client();
+        var deployment = await PersistenceTests.CreateDeploymentAsync(client);
+        var selected = await PersistenceTests.CreateTargetAsync(client, deployment.Id);
+        await PersistenceTests.CreateTargetAsync(client, deployment.Id);
+        using var response = await PersistenceTests.SubmitAsync(client, deployment.Id, selected.Id, "frozen-current-target");
+        response.EnsureSuccessStatusCode();
+        var accepted = (await response.Content.ReadFromJsonAsync<JobResponse>())!;
+        await using var db = fixture.CreateDb();
+        var request = (await db.Jobs.SingleAsync(job => job.Id == accepted.Id)).Request.ToContract();
+        Assert.Equal(selected.Id, request.Specification.TargetConfigurationId);
+        Assert.Equal(1, request.Specification.TargetConfigurationRevision);
+        var originalSource = request.Specification.TargetModuleSource;
+
+        var current = await db.Targets.SingleAsync(target => target.Id == selected.Id);
+        current.UpdateConfiguration(new Domain.TargetDefinition("local", "local-stateless-v1", "changed://module", "v2",
+            new Dictionary<string, string> { ["region"] = "changed" }), DateTimeOffset.UtcNow);
+        current.Delete(DateTimeOffset.UtcNow);
+        await db.SaveChangesAsync();
+        Assert.True(current.IsDeleted);
+        Assert.Equal(3, current.Revision);
+
+        var orchestrator = new MigrationOrchestrator(new DeterministicInfrastructureExecutor(), new DeterministicHealthValidator(),
+            new DeterministicTrafficRoutingService(), Store(), Options.Create(new WorkerOptions { Simulation = true }),
+            NullLogger<MigrationOrchestrator>.Instance);
+        Assert.True((await orchestrator.ExecuteMigrationAsync(request)).IsSuccess);
+
+        var frozen = (await db.Jobs.SingleAsync(job => job.Id == accepted.Id)).Request.Specification.Migration!.Target;
+        Assert.Equal(1, frozen.Revision);
+        Assert.Equal(originalSource, frozen.ModuleSource);
+        Assert.NotEqual(current.Configuration.ModuleSource, frozen.ModuleSource);
+    }
+
+    [DatabaseFact]
     public async Task Unexpected_execution_failure_persists_only_safe_progress()
     {
         using var client = Client();
