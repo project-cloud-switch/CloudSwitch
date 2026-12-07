@@ -169,7 +169,7 @@ public sealed class DoctorMonitoringService(
             var healthEvent = new DeploymentHealthChanged
             {
                 EventId = Guid.NewGuid(),
-                CorrelationId = Guid.NewGuid(),
+                CorrelationId = nextIncidentId ?? openIncident?.Id ?? Guid.NewGuid(),
                 OccurredAt = now,
                 DeploymentId = deployment.Id,
                 UserId = deployment.UserId,
@@ -181,7 +181,7 @@ public sealed class DoctorMonitoringService(
                 ConsecutiveFailures = nextFailures,
                 ReasonCode = probeResult.IsHealthy ? null : probeResult.Category.ToString()
             };
-            await publisher.Publish(healthEvent, ct);
+            await publisher.Publish(healthEvent, publish => publish.CorrelationId = healthEvent.CorrelationId, ct);
         }
 
         await db.SaveChangesAsync(ct);
@@ -202,7 +202,7 @@ public sealed class DoctorMonitoringService(
                     Trigger: JobTrigger.Automatic,
                     IdempotencyKey: null,
                     IncidentId: incidentId,
-                    CorrelationId: Guid.NewGuid(),
+                    CorrelationId: incidentId,
                     HealthSequence: nextSequence
                 ), ct);
             }

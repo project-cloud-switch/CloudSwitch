@@ -44,9 +44,10 @@ public sealed class DoctorMonitoringIntegrationTests(DatabaseFixture fixture)
             Assert.Equal(Domain.RecoveryMode.Automatic, persisted.Definition.Recovery.Mode);
         }
         var logger = new CaptureLogger();
+        var prober = new SwitchableProber();
         var doctor = new DoctorMonitoringService(
             fixture.Factory.Services.GetRequiredService<IServiceScopeFactory>(),
-            new FailedProber(), Options.Create(new DoctorOptions()), logger);
+            prober, Options.Create(new DoctorOptions()), logger);
         await doctor.PollDeploymentsOnceAsync();
         await doctor.PollDeploymentsOnceAsync();
         await doctor.PollDeploymentsOnceAsync();
@@ -61,11 +62,24 @@ public sealed class DoctorMonitoringIntegrationTests(DatabaseFixture fixture)
         Assert.NotNull(job.IncidentId);
         Assert.Equal(Domain.DeploymentHealthStatus.Unhealthy, health.Status);
         Assert.Equal(job.IncidentId, health.IncidentId);
+        Assert.Equal(job.IncidentId, job.Request.CorrelationId);
         Assert.Single(db.TrafficGuards.Where(item => item.ActiveJobId == job.Id));
         Assert.Contains(db.Set<MassTransit.EntityFrameworkCoreIntegration.OutboxMessage>(), item => item.MessageId == job.Request.EventId);
+        Assert.Equal(2, await db.Set<MassTransit.EntityFrameworkCoreIntegration.OutboxMessage>()
+            .CountAsync(item => item.CorrelationId == job.IncidentId));
 
         await doctor.PollDeploymentsOnceAsync();
         Assert.Equal(1, await db.Jobs.CountAsync(item => item.DeploymentId == deployment.Id));
+
+        prober.IsHealthy = true;
+        await doctor.PollDeploymentsOnceAsync();
+        await doctor.PollDeploymentsOnceAsync();
+        await db.Entry(health).ReloadAsync();
+        Assert.Equal(Domain.DeploymentHealthStatus.Healthy, health.Status);
+        var incident = await db.Incidents.SingleAsync(item => item.Id == job.IncidentId);
+        Assert.NotNull(incident.ResolvedAt);
+        Assert.Equal(3, await db.Set<MassTransit.EntityFrameworkCoreIntegration.OutboxMessage>()
+            .CountAsync(item => item.CorrelationId == job.IncidentId));
     }
 
     private sealed class CaptureLogger : ILogger<DoctorMonitoringService>
@@ -78,10 +92,14 @@ public sealed class DoctorMonitoringIntegrationTests(DatabaseFixture fixture)
             => Messages.Add(formatter(state, exception) + exception?.ToString());
     }
 
-    private sealed class FailedProber : IHttpHealthProber
+    private sealed class SwitchableProber : IHttpHealthProber
     {
+        public bool IsHealthy { get; set; }
+
         public Task<ProbeResult> ProbeAsync(Uri endpoint, TimeSpan timeout, CancellationToken cancellationToken = default,
             string? expectedRevision = null)
-            => Task.FromResult(ProbeResult.Failure(ProbeStatusCategory.ConnectionFailure, "Synthetic outage."));
+            => Task.FromResult(IsHealthy
+                ? ProbeResult.Success(200, TimeSpan.FromMilliseconds(10))
+                : ProbeResult.Failure(ProbeStatusCategory.ConnectionFailure, "Synthetic outage."));
     }
 }

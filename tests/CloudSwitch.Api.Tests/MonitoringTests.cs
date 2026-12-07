@@ -292,6 +292,31 @@ public sealed class MonitoringTests(DatabaseFixture fixture)
     }
 
     [DatabaseFact]
+    public async Task Observation_older_than_the_freshness_deadline_is_unknown_even_when_revisions_match()
+    {
+        using var client = Client();
+        var deployment = await PersistenceTests.CreateDeploymentAsync(client);
+        await using (var db = fixture.CreateDb())
+        {
+            db.Health.Add(Domain.HealthObservation.Record(deployment.Id, 1, 0, 1,
+                Domain.DeploymentHealthStatus.Healthy, null, 0, 2, DateTimeOffset.UtcNow.AddSeconds(-31)));
+            await db.SaveChangesAsync();
+        }
+
+        var health = await ReadHealthAsync(client, deployment.Id);
+        Assert.Equal(DeploymentHealthStatus.Unknown, health.Status);
+
+        await using (var db = fixture.CreateDb())
+        {
+            var now = DateTimeOffset.UtcNow;
+            await db.Health.Where(item => item.DeploymentId == deployment.Id)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.ObservedAt, now));
+        }
+        health = await ReadHealthAsync(client, deployment.Id);
+        Assert.Equal(DeploymentHealthStatus.Healthy, health.Status);
+    }
+
+    [DatabaseFact]
     public async Task Path_change_makes_the_observation_stale_for_automatic_recovery()
     {
         using var client = Client();

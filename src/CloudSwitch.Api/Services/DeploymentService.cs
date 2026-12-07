@@ -17,7 +17,8 @@ public sealed class DeploymentService(
     ApprovedModules modules,
     IOptions<EndpointOptions> endpointOptions,
     IOptions<AccessOptions> accessOptions,
-    IOptions<SourceOptions> sources)
+    IOptions<SourceOptions> sources,
+    IOptions<HealthObservationOptions> healthOptions)
 {
     public async Task<Deployment> CreateAsync(DeploymentRequest request, CancellationToken cancellationToken)
     {
@@ -90,9 +91,12 @@ public sealed class DeploymentService(
         var deployment = await GetAsync(id, cancellationToken);
         var health = await deployments.FindHealthAsync(id, cancellationToken);
         var runtime = await deployments.FindRuntimeAsync(id, cancellationToken);
+        var maximumAge = TimeSpan.FromSeconds(deployment.Definition.HealthCheck.IntervalSeconds
+            * (double)healthOptions.Value.FreshnessMultiplier);
         var currentObservation = health is { } observation
                 && observation.ConfigurationRevision == deployment.ObservationRevision
-                && observation.RuntimeRevision == (runtime?.Revision ?? 0) ? observation : null;
+                && observation.RuntimeRevision == (runtime?.Revision ?? 0)
+                && DateTimeOffset.UtcNow - observation.ObservedAt <= maximumAge ? observation : null;
         return new DeploymentHealthResponse(
             id,
             runtime?.Provider ?? deployment.Definition.SourceProvider,
