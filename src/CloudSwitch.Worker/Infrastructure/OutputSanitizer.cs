@@ -45,7 +45,8 @@ public static partial class OutputSanitizer
             return string.Empty;
         try
         {
-            var text = rawOutput;
+            var truncate = rawOutput.Length > maxLength;
+            var text = truncate ? rawOutput[..maxLength] : rawOutput;
 
             foreach (var secret in (explicitSecrets ?? Array.Empty<string>())
                 .Where(value => !string.IsNullOrWhiteSpace(value) && value.Length > 2)
@@ -77,7 +78,7 @@ public static partial class OutputSanitizer
             });
 
             text = ReplaceControlCharacters(text);
-            return text.Length > maxLength ? string.Concat(text.AsSpan(0, maxLength), "... [TRUNCATED]") : text;
+            return truncate ? string.Concat(text.AsSpan(0, Math.Min(text.Length, maxLength)), "... [TRUNCATED]") : text;
         }
         catch (RegexMatchTimeoutException)
         {

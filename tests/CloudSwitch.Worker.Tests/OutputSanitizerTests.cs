@@ -73,6 +73,15 @@ public sealed class OutputSanitizerTests
     }
 
     [Fact]
+    public void Truncation_redacts_the_retained_prefix_and_drops_the_tail_safely()
+    {
+        var output = OutputSanitizer.Sanitize("password=" + Secret + new string('x', 5000), maxLength: 100);
+        Assert.DoesNotContain(Secret, output);
+        Assert.EndsWith("... [TRUNCATED]", output);
+        Assert.True(output.Length <= 100 + "... [TRUNCATED]".Length);
+    }
+
+    [Fact]
     public void Ordinary_terraform_output_is_unchanged()
     {
         const string text = "Terraform apply complete! Resources: 3 added, 0 changed, 0 destroyed.";
