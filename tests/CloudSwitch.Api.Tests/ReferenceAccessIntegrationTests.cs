@@ -7,7 +7,7 @@ using CloudSwitch.Contracts;
 using CloudSwitch.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
-using Microsoft.EntityFrameworkCore; 
+using Microsoft.EntityFrameworkCore;
 using Domain = CloudSwitch.Persistence.Domain;
 
 namespace CloudSwitch.Api.Tests;

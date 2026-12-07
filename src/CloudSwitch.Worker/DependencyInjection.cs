@@ -30,6 +30,7 @@ public static class DependencyInjection
         services.AddOptions<WorkerOptions>().Bind(configuration.GetSection("Worker")).ValidateDataAnnotations().ValidateOnStart();
         services.AddOptions<AccessOptions>().Bind(configuration.GetSection("Access")).ValidateOnStart();
         services.AddSingleton<IValidateOptions<AccessOptions>, AccessOptionsValidator>();
+        services.AddOptions<SourceOptions>().Bind(configuration.GetSection("Sources")).ValidateOnStart();
         services.AddDbContext<CloudSwitchDbContext>(options => options.UseNpgsql(connection));
         services.AddSingleton<IInfrastructureExecutor, DeterministicInfrastructureExecutor>();
         services.AddSingleton<ITargetHealthValidator, DeterministicHealthValidator>();

@@ -8,7 +8,7 @@ internal static class ModelMapping
 {
     public static Domain.DeploymentDefinition ToDomain(this DeploymentDefinitionDto value)
         => new(value.Environment, value.SourceProvider, value.SourceEndpoint, value.Application.ToDomain(),
-            value.HealthCheck.ToDomain(), value.Traffic.ToDomain(), value.Recovery.ToDomain(), value.MonitoringEnabled, 
+            value.HealthCheck.ToDomain(), value.Traffic.ToDomain(), value.Recovery.ToDomain(), value.MonitoringEnabled,
             sourceResource: value.SourceResource is { } ? new SourceResource(value.SourceResource!.Type, value.SourceResource.FolderId, value.SourceResource.ResourceId) : null);
 
     public static DeploymentDefinitionDto ToDto(this Domain.DeploymentDefinition value)

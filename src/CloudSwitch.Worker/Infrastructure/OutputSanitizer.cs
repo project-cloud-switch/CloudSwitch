@@ -12,7 +12,7 @@ public static partial class OutputSanitizer
 
     [GeneratedRegex(@"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)",
         RegexOptions.CultureInvariant, TimeoutMs)]
-    private static partial Regex PrivateKeyBlock(); 
+    private static partial Regex PrivateKeyBlock();
 
     [GeneratedRegex(@"\beyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]*", RegexOptions.CultureInvariant, TimeoutMs)]
     private static partial Regex JsonWebToken();

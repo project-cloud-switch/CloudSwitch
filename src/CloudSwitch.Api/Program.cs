@@ -27,6 +27,7 @@ builder.Services.Configure<JsonOptions>(options =>
     options.JsonSerializerOptions.UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow);
 builder.Services.AddOptions<AccessOptions>().Bind(builder.Configuration.GetSection("Access")).ValidateOnStart();
 builder.Services.AddSingleton<IValidateOptions<AccessOptions>, AccessOptionsValidator>();
+builder.Services.AddOptions<SourceOptions>().Bind(builder.Configuration.GetSection("Sources")).ValidateOnStart();
 builder.Services.AddApiAuthentication(builder.Configuration, builder.Environment);
 builder.Services.AddApiRateLimiting(builder.Configuration);
 builder.Services.AddApiInfrastructure(builder.Configuration);

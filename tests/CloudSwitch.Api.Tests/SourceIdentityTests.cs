@@ -88,6 +88,24 @@ public sealed class SourceIdentityTests(DatabaseFixture fixture)
     }
 
     [DatabaseFact]
+    public async Task Legacy_registration_without_source_identity_is_allowed_but_migration_is_blocked()
+    {
+        using var client = Client();
+        var legacy = PersistenceTests.Definition(await PersistenceTests.UserIdAsync(client));
+        var node = JsonSerializer.SerializeToNode(legacy, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        node["definition"]!.AsObject().Remove("sourceResource");
+        using var content = new StringContent(node.ToJsonString(), Encoding.UTF8, "application/json");
+        using var created = await client.PostAsync("/api/v1/deployments", content);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var deployment = (await created.Content.ReadFromJsonAsync<DeploymentResponse>())!;
+        var target = await PersistenceTests.CreateTargetAsync(client, deployment.Id);
+
+        using var response = await PersistenceTests.SubmitAsync(client, deployment.Id, target.Id, "legacy-source-identity");
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("source_identity_required", await response.Content.ReadAsStringAsync());
+    }
+
+    [DatabaseFact]
     public async Task Source_identity_is_frozen_in_the_job_and_needs_no_access_to_the_source()
     {
         using var client = Client();

@@ -77,7 +77,7 @@ public sealed class JobSubmissionService(
                 throw Reject(RejectionKind.Conflict, "reference_access_denied",
                     "A credential or DNS zone reference is not permitted for this account. Update the configuration before submitting.");
             }
-            
+
         var runtime = await deployments.FindRuntimeAsync(deployment.Id, ct);
         var source = new SourceDeploymentSnapshot(
             runtime?.Provider ?? deployment.Definition.SourceProvider,
@@ -93,7 +93,7 @@ public sealed class JobSubmissionService(
         if (!sourceRule.AllowsTarget(target.Configuration.Provider))
             throw Reject(RejectionKind.Conflict, "unsupported_provider_combination",
                 "Migration between the active source provider and the selected target provider is not supported.");
-                
+
         var activeIsOriginalSource = source.Provider == deployment.Definition.SourceProvider;
         if (activeIsOriginalSource && deployment.Definition.SourceResource is null)
             throw Reject(RejectionKind.Conflict, "source_identity_required",

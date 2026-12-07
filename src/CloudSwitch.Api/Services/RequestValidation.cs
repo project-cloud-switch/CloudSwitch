@@ -29,9 +29,7 @@ internal static partial class RequestValidation
         Check(Identifier().IsMatch(definition.SourceProvider ?? ""), "definition.sourceProvider", "A provider identifier is required.");
         var sourceRule = sources.Find(definition.SourceProvider);
         Check(sourceRule is not null, "definition.sourceProvider", "The source provider is not supported.");
-        if (definition.SourceResource is not { } resource)
-            errors["definition.sourceResource"] = ["The source resource (type, folderId, resourceId) is required."];
-        else if (sourceRule is not null)
+        if (definition.SourceResource is { } resource && sourceRule is not null)
         {
             Check(resource.Type is not null && sourceRule.ResourceTypes.Contains(resource.Type), "definition.sourceResource.type",
                 "Use a resource type supported for this source provider.");

@@ -19,7 +19,7 @@ public sealed record DeploymentDefinitionDto
     public required TrafficConfiguration Traffic { get; init; }
     public RecoveryPolicy Recovery { get; init; } = new();
     public bool MonitoringEnabled { get; init; } = true;
-    public required SourceResourceDto? SourceResource { get; init; }
+    public SourceResourceDto? SourceResource { get; init; }
 }
 
 public sealed record SourceResourceDto

@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
@@ -16,7 +16,7 @@ namespace CloudSwitch.Persistence.Migrations
                 type: "bigint",
                 nullable: false,
                 defaultValue: 0L);
-            
+
             migrationBuilder.Sql("UPDATE \"Deployments\" SET \"ObservationRevision\" = \"Revision\";");
         }
 
