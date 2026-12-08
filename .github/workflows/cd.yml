@@ -70,7 +70,7 @@ jobs:
           vm-core-fraction: 20
           vm-memory: 4Gb
           vm-disk-type: network-ssd
-          vm-disk-size: 15Gb
+          vm-disk-size: 10Gb
           user-data-path: deploy/coi-user-data.yaml
           docker-compose-path: deploy/coi-compose.yaml
       - name: Verify public readiness
