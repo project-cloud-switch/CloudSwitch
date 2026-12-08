@@ -1,0 +1,62 @@
+name: CD (Yandex Cloud VM)
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: yc-demo-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+      vars.YC_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      GH_TOKEN: ${{ github.token }}
+      YC_HOST: ${{ secrets.YC_HOST }}
+      YC_USER: ${{ secrets.YC_USER }}
+      YC_SSH_KEY: ${{ secrets.YC_SSH_KEY }}
+      YC_KNOWN_HOSTS: ${{ secrets.YC_KNOWN_HOSTS }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Build and push
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for service in Api Worker; do
+            tag="$image-${service,,}:$SHA"
+            docker build --build-arg SERVICE="$service" -t "$tag" .
+            docker push "$tag"
+          done
+      - name: Deploy and verify readiness
+        run: |
+          set -euo pipefail
+          # Never deploy an older successful CI run over newer main.
+          current="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          if [[ "$current" != "$SHA" ]]; then exit 0; fi
+          : "${YC_HOST:?missing YC_HOST}" "${YC_USER:?missing YC_USER}" "${YC_SSH_KEY:?missing YC_SSH_KEY}" "${YC_KNOWN_HOSTS:?missing YC_KNOWN_HOSTS}"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$YC_SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$YC_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+          remote="$YC_USER@$YC_HOST"
+          ssh_args=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/id_ed25519)
+          tar -czf - deploy docker/keycloak/cloudswitch-realm.json docker/rabbitmq/definitions.json |
+            ssh "${ssh_args[@]}" "$remote" 'umask 077; mkdir -p "$HOME/cloudswitch-deploy"; tar -xzf - -C "$HOME/cloudswitch-deploy"'
+          printf '%s\n' "$GH_TOKEN" | ssh "${ssh_args[@]}" "$remote" "bash ~/cloudswitch-deploy/deploy/deploy.sh 'ghcr.io/${GITHUB_REPOSITORY,,}' '$SHA' '$GITHUB_ACTOR'"
