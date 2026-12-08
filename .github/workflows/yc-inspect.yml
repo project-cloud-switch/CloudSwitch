@@ -1,0 +1,54 @@
+name: YC read-only inspection
+on:
+  push:
+    branches: [ci/yc-inspect]
+permissions: {}
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Inspect existing VM
+        env:
+          YC_KEY: ${{ secrets.YC_SERVICE_ACCOUNT_KEY }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, tempfile, time, urllib.request, urllib.error
+          def b64(data):
+              return base64.urlsafe_b64encode(data).rstrip(b"=")
+          def request(url, token=None, body=None):
+              headers = {"Content-Type": "application/json"}
+              if token:
+                  headers["Authorization"] = "Bearer " + token
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers), timeout=20) as response:
+                      return json.load(response)
+              except urllib.error.HTTPError as error:
+                  raise SystemExit(f"YC API returned HTTP {error.code}") from None
+          key = json.loads(os.environ.pop("YC_KEY"))
+          iam_url = "https://iam.api.cloud.yandex.net/iam/v1/tokens"
+          now = int(time.time())
+          header = {"typ":"JWT","alg":"PS256","kid":key["id"]}
+          claims = {"iss":key["service_account_id"],"aud":iam_url,"iat":now,"exp":now+300}
+          payload = b".".join(b64(json.dumps(x).encode()) for x in (header,claims))
+          with tempfile.NamedTemporaryFile() as pem:
+              private = key["private_key"]
+              pem.write(private[private.index("-----BEGIN"):].encode())
+              pem.flush()
+              signature = subprocess.run(["openssl","dgst","-sha256","-sign",pem.name,"-sigopt","rsa_padding_mode:pss","-sigopt","rsa_pss_saltlen:digest"],input=payload,stdout=subprocess.PIPE,check=True).stdout
+          jwt = (payload + b"." + b64(signature)).decode()
+          token = request(iam_url,body=json.dumps({"jwt":jwt}).encode())["iamToken"]
+          print("IAM authentication succeeded")
+          api = "https://compute.api.cloud.yandex.net/compute/v1"
+          vm = request(api + "/instances/fv49jv3du948n8p74h48?view=FULL", token)
+          print(json.dumps({k:vm.get(k) for k in ("name","status","zoneId","platformId","resources")},indent=2))
+          metadata = vm.get("metadata",{})
+          print("OS Login:",metadata.get("enable-oslogin","not set"))
+          print("Serial console:",metadata.get("serial-port-enable","not set"))
+          disk_id = vm.get("bootDisk",{}).get("diskId")
+          if disk_id:
+              disk = request(api + "/disks/" + disk_id,token)
+              print(json.dumps({k:disk.get(k) for k in ("size","typeId","sourceImageId")},indent=2))
+          print("Read-only inspection complete; no VM changes made.")
+          PY
