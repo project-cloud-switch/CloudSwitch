@@ -50,5 +50,9 @@ jobs:
           if disk_id:
               disk = request(api + "/disks/" + disk_id,token)
               print(json.dumps({k:disk.get(k) for k in ("size","typeId","sourceImageId")},indent=2))
+              image_id = disk.get("sourceImageId")
+              if image_id:
+                  image = request(api + "/images/" + image_id,token)
+                  print("Boot image:",image.get("name"),"family:",image.get("family"),"os:",image.get("os"))
           print("Read-only inspection complete; no VM changes made.")
           PY
