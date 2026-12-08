@@ -1,0 +1,80 @@
+import base64, gzip, json, os, pathlib, time, urllib.error, urllib.parse, urllib.request
+from pathlib import Path
+TOKEN = os.environ["YC_IAM_TOKEN"]
+FOLDER = "b1g7eopkcj7jdc6nn87k"
+SUBNET = "fl89fuh904ocitb7dq2s"
+NAME = "cloudswitch-demo"
+COMPUTE = "https://compute.api.cloud.yandex.net/compute/v1"
+SHA = os.environ["SHA"]
+def call(url, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    for attempt in range(5 if body is None else 1):
+        try:
+            req = urllib.request.Request(url, data=data, headers={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/json"})
+            with urllib.request.urlopen(req,timeout=30) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code not in (429,500,502,503,504) or attempt == (4 if body is None else 0):
+                try:
+                    message=json.loads(error.read()).get("message","")
+                    # Only print known quota/validation errors from the provider, never request bodies.
+                    if "quota" in message.lower() or "limit" in message.lower() or "disk size" in message.lower():
+                        print("YC resource constraint:",message[:500],flush=True)
+                except Exception:
+                    pass
+                raise SystemExit("YC API HTTP "+str(error.code)) from None
+        except (urllib.error.URLError,TimeoutError,ConnectionError):
+            if body is not None or attempt==4:
+                raise SystemExit("YC connectivity error; inspect resources before retrying writes") from None
+        time.sleep(2+attempt*2)
+def wait(op):
+    for _ in range(120):
+        if op.get("done"):
+            if op.get("error"):
+                msg=op["error"].get("message","")
+                if "quota" in msg.lower() or "limit" in msg.lower() or "disk size" in msg.lower():
+                    print("YC resource constraint:",msg[:500],flush=True)
+                raise SystemExit("YC operation failed, code "+str(op["error"].get("code")))
+            return op.get("response",{})
+        time.sleep(3)
+        op=call("https://operation.api.cloud.yandex.net/operations/"+op["id"])
+    raise SystemExit("YC operation still pending; inspect instance before retry")
+def resource(kind, name, **extra):
+    return {"apiVersion":"v1","kind":kind,"metadata":{"name":name,"namespace":"cloudswitch"},**extra}
+def encode(s):
+    return base64.b64encode(s.encode()).decode()
+manifest=json.loads(Path("deploy/k8s/workloads.json").read_text().replace("__IMAGE_PREFIX__",os.environ["IMAGE_PREFIX"]).replace("__SHA__",SHA))
+config=resource("Secret","cloudswitch-config",type="Opaque",data={name:encode(os.environ[name]) for name in ("POSTGRES_PASSWORD","RABBITMQ_PASSWORD","KEYCLOAK_PASSWORD","DEMO_CLIENT_SECRET","DEMO_PASSWORD")})
+dockerconfig={"auths":{"cr.yandex":{"auth":encode("iam:"+TOKEN)}}}
+pull=resource("Secret","yc-registry",type="kubernetes.io/dockerconfigjson",data={".dockerconfigjson":encode(json.dumps(dockerconfig))})
+manifest["items"]=[config,pull]+manifest["items"]
+payload=base64.b64encode(gzip.compress(json.dumps({"sha":SHA,"manifest":manifest}).encode())).decode()
+query=urllib.parse.urlencode({"folderId":FOLDER,"filter":'name="'+NAME+'"'})
+matches=[v for v in call(COMPUTE+"/instances?"+query).get("instances",[]) if v["name"]==NAME]
+if len(matches)>1:
+    raise SystemExit("Ambiguous deployment instance; refusing to create or update")
+if matches:
+    vm=matches[0]
+    if vm.get("labels",{}).get("cloudswitch")!="k3s":
+        raise SystemExit("Existing instance is not tagged as this K3s deployment; refusing to replace it")
+    if vm.get("status")!="RUNNING":
+        raise SystemExit("K3s instance is not running; inspect it before changes")
+    wait(call(COMPUTE+"/instances/"+vm["id"]+"/updateMetadata",{"upsert":{"cloudswitch-release":payload}}))
+    print("Updated release on existing VM",vm["id"],flush=True)
+else:
+    # Build cloud-init from checked-in scripts; no permanent cloud key or runtime service account.
+    files={"firewall.sh":("/usr/local/sbin/cloudswitch-firewall","0755"),"release.sh":("/usr/local/sbin/cloudswitch-release","0755"),"bootstrap.sh":("/usr/local/sbin/cloudswitch-bootstrap","0755"),"cloudswitch-firewall.service":("/etc/systemd/system/cloudswitch-firewall.service","0644"),"cloudswitch-release.service":("/etc/systemd/system/cloudswitch-release.service","0644"),"cloudswitch-release.timer":("/etc/systemd/system/cloudswitch-release.timer","0644")}
+    user_data=["#cloud-config","ssh_pwauth: false","disable_root: true","write_files:"]
+    for filename,(path,perm) in files.items():
+        content=base64.b64encode((Path("deploy/k8s")/filename).read_bytes()).decode()
+        user_data += ["  - path: "+path,"    owner: root:root","    permissions: '"+perm+"'","    encoding: b64","    content: "+content]
+    user_data += ["runcmd:","  - [/usr/local/sbin/cloudswitch-bootstrap]"]
+    vm=wait(call(COMPUTE+"/instances",{"folderId":FOLDER,"name":NAME,"labels":{"cloudswitch":"k3s"},"zoneId":"ru-central1-d","platformId":"standard-v3","resourcesSpec":{"memory":str(4*1024**3),"cores":"2","coreFraction":"20"},"bootDiskSpec":{"autoDelete":True,"diskSpec":{"typeId":"network-ssd","size":str(10*1024**3),"imageId":"fd8sk5k6dbp7on9ih7a8"}},"networkInterfaceSpecs":[{"subnetId":SUBNET,"primaryV4AddressSpec":{"oneToOneNatSpec":{"ipVersion":"IPV4"}}}],"metadata":{"user-data":"\n".join(user_data)+"\n","enable-oslogin":"false","cloudswitch-release":payload}}))
+    print("Created K3s node:",vm.get("id"),flush=True)
+if not vm.get("id"):
+    raise SystemExit("Instance ID missing")
+vm=call(COMPUTE+"/instances/"+vm["id"])
+ip=vm["networkInterfaces"][0]["primaryV4Address"]["oneToOneNat"]["address"]
+print("Deployment URL: http://"+ip,flush=True)
+with open(os.environ["GITHUB_ENV"],"a") as f:
+    f.write("DEPLOY_IP="+ip+"\nDEPLOY_VM_ID="+vm["id"]+"\n")

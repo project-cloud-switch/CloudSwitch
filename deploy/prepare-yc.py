@@ -34,7 +34,6 @@ with tempfile.NamedTemporaryFile() as pem:
 jwt = (payload + b"." + b64(signature)).decode()
 token = request(iam_url,body=json.dumps({"jwt":jwt}).encode())["iamToken"]
 import hashlib, hmac
-from pathlib import Path
 folder = "b1g7eopkcj7jdc6nn87k"
 cr = "https://container-registry.api.cloud.yandex.net/container-registry/v1"
 regs = request(cr+"/registries?folderId="+folder,token).get("registries",[])
@@ -55,7 +54,6 @@ print("Registry:",registry)
 with open(os.environ["GITHUB_ENV"],"a") as out:
     out.write("REGISTRY="+registry+"\n")
     out.write("IMAGE_PREFIX=cr.yandex/"+registry+"/cloudswitch\n")
-    out.write("YC_RUNTIME_SA="+key["service_account_id"]+"\n")
     # Stable demo credentials, independent of commits; never place the authorized key on the VM.
     for name in ("POSTGRES_PASSWORD","RABBITMQ_PASSWORD","KEYCLOAK_PASSWORD","DEMO_CLIENT_SECRET","DEMO_PASSWORD"):
         value = hmac.new(key["private_key"].encode(),("cloudswitch-coi-demo-v1:"+name).encode(),hashlib.sha256).hexdigest()

@@ -1,4 +1,4 @@
-name: CD (Yandex Cloud COI)
+name: CD (Yandex Cloud K3s)
 on:
   push:
     branches: [ci/yc-vm-deploy]
@@ -7,7 +7,7 @@ on:
     types: [completed]
     branches: [main]
 concurrency:
-  group: yc-coi-demo
+  group: yc-demo-deploy
   cancel-in-progress: false
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
        github.event.workflow_run.head_repository.full_name == github.repository &&
        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
@@ -31,7 +31,7 @@ jobs:
       - name: Prepare registry and demo credentials
         env:
           YC_KEY: ${{ secrets.YC_SERVICE_ACCOUNT_KEY }}
-        run: python3 deploy/prepare-coi.py
+        run: python3 deploy/prepare-yc.py
       - name: Build and push images
         run: |
           set -euo pipefail
@@ -56,25 +56,7 @@ jobs:
           docker build -f deploy/keycloak.Dockerfile -t "$IMAGE_PREFIX-keycloak:$SHA" .
           docker push "$IMAGE_PREFIX-keycloak:$SHA"
           docker logout cr.yandex
-      - name: Deploy COI VM
-        id: deploy
-        uses: yc-actions/yc-coi-deploy@b86eadd3ed02827a2261c30fe9a32461f0fb8136
-        with:
-          yc-sa-json-credentials: ${{ secrets.YC_SERVICE_ACCOUNT_KEY }}
-          folder-id: b1g7eopkcj7jdc6nn87k
-          vm-name: cloudswitch-demo
-          vm-service-account-id: ${{ env.YC_RUNTIME_SA }}
-          vm-zone-id: ru-central1-d
-          vm-subnet-id: fl89fuh904ocitb7dq2s
-          vm-cores: 2
-          vm-core-fraction: 20
-          vm-memory: 4Gb
-          vm-disk-type: network-ssd
-          vm-disk-size: 10Gb
-          user-data-path: deploy/coi-user-data.yaml
-          docker-compose-path: deploy/coi-compose.yaml
-      - name: Verify public readiness
-        env:
-          PUBLIC_IP: ${{ steps.deploy.outputs.public-ip }}
-        run: |
-          python3 deploy/verify-coi.py
+      - name: Provision or update K3s node
+        run: python3 deploy/k8s/provision.py
+      - name: Verify Kubernetes rollout and readiness
+        run: python3 deploy/k8s/verify.py

@@ -1,0 +1,8 @@
+[Unit]
+Description=Check CloudSwitch release metadata
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=30s
+Unit=cloudswitch-release.service
+[Install]
+WantedBy=timers.target
