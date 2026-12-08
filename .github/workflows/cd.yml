@@ -57,6 +57,9 @@ jobs:
           docker push "$IMAGE_PREFIX-keycloak:$SHA"
           docker logout cr.yandex
       - name: Provision or update K3s node
+        env:
+          CF_TUNNEL_TOKEN: ${{ secrets.CF_TUNNEL_TOKEN }}
+          CLOUDSWITCH_WEB_PASSWORD: ${{ secrets.CLOUDSWITCH_WEB_PASSWORD }}
         run: python3 deploy/k8s/provision.py
       - name: Verify Kubernetes rollout and readiness
         run: python3 deploy/k8s/verify.py

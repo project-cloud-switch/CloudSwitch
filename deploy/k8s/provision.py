@@ -47,7 +47,20 @@ manifest=json.loads(Path("deploy/k8s/workloads.json").read_text().replace("__IMA
 config=resource("Secret","cloudswitch-config",type="Opaque",data={name:encode(os.environ[name]) for name in ("POSTGRES_PASSWORD","RABBITMQ_PASSWORD","KEYCLOAK_PASSWORD","DEMO_CLIENT_SECRET","DEMO_PASSWORD")})
 dockerconfig={"auths":{"cr.yandex":{"auth":encode("iam:"+TOKEN)}}}
 pull=resource("Secret","yc-registry",type="kubernetes.io/dockerconfigjson",data={".dockerconfigjson":encode(json.dumps(dockerconfig))})
-manifest["items"]=[config,pull]+manifest["items"]
+assets={name:(Path("deploy/frontend")/name).read_text() for name in ("index.html","style.css","app.js","gateway.py")}
+manifest["items"]=[config,pull,resource("ConfigMap","dashboard",data=assets)]+manifest["items"]
+tunnel=os.environ.get("CF_TUNNEL_TOKEN","")
+password=os.environ.get("CLOUDSWITCH_WEB_PASSWORD","")
+if bool(tunnel)!=bool(password):
+    raise SystemExit("Set both dashboard secrets, or neither")
+if tunnel and password:
+    if len(password)<16:
+        raise SystemExit("Dashboard password must be at least 16 characters")
+    manifest["items"].append(resource("Secret","dashboard-secrets",type="Opaque",data={"password":encode(password),"tunnel-token":encode(tunnel)}))
+    manifest["items"].append(json.loads(Path("deploy/k8s/dashboard.json").read_text().replace("__SHA__",SHA)))
+    print("Secure dashboard workloads included",flush=True)
+else:
+    print("Dashboard static preview only; tunnel and password not configured",flush=True)
 payload=base64.b64encode(gzip.compress(json.dumps({"sha":SHA,"manifest":manifest}).encode())).decode()
 query=urllib.parse.urlencode({"folderId":FOLDER,"filter":'name="'+NAME+'"'})
 matches=[v for v in call(COMPUTE+"/instances?"+query).get("instances",[]) if v["name"]==NAME]

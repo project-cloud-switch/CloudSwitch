@@ -1,0 +1,151 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "dashboard",
+    "namespace": "cloudswitch"
+  },
+  "spec": {
+    "replicas": 1,
+    "strategy": {
+      "type": "Recreate"
+    },
+    "selector": {
+      "matchLabels": {
+        "app": "dashboard"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "dashboard"
+        },
+        "annotations": {
+          "cloudswitch/release": "__SHA__"
+        }
+      },
+      "spec": {
+        "automountServiceAccountToken": false,
+        "containers": [
+          {
+            "name": "gateway",
+            "image": "python:3.12-alpine",
+            "command": [
+              "python3",
+              "-B",
+              "/dashboard/gateway.py"
+            ],
+            "env": [
+              {
+                "name": "DASHBOARD_PASSWORD",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "dashboard-secrets",
+                    "key": "password"
+                  }
+                }
+              },
+              {
+                "name": "DEMO_CLIENT_SECRET",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "cloudswitch-config",
+                    "key": "DEMO_CLIENT_SECRET"
+                  }
+                }
+              },
+              {
+                "name": "RELEASE",
+                "value": "__SHA__"
+              }
+            ],
+            "volumeMounts": [
+              {
+                "name": "dashboard",
+                "mountPath": "/dashboard",
+                "readOnly": true
+              }
+            ],
+            "resources": {
+              "requests": {
+                "memory": "24Mi"
+              },
+              "limits": {
+                "memory": "96Mi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "runAsNonRoot": true,
+              "runAsUser": 10001,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "readOnlyRootFilesystem": true
+            },
+            "readinessProbe": {
+              "exec": {
+                "command": [
+                  "python3",
+                  "-c",
+                  "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/dashboard/status',timeout=3).read()"
+                ]
+              },
+              "periodSeconds": 10,
+              "timeoutSeconds": 5
+            }
+          },
+          {
+            "name": "cloudflared",
+            "image": "cloudflare/cloudflared:latest",
+            "args": [
+              "tunnel",
+              "--no-autoupdate",
+              "run"
+            ],
+            "env": [
+              {
+                "name": "TUNNEL_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "dashboard-secrets",
+                    "key": "tunnel-token"
+                  }
+                }
+              }
+            ],
+            "resources": {
+              "requests": {
+                "memory": "24Mi"
+              },
+              "limits": {
+                "memory": "128Mi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "readOnlyRootFilesystem": true,
+              "runAsNonRoot": true,
+              "runAsUser": 65532
+            }
+          }
+        ],
+        "volumes": [
+          {
+            "name": "dashboard",
+            "configMap": {
+              "name": "dashboard"
+            }
+          }
+        ]
+      }
+    }
+  }
+}
