@@ -67,41 +67,12 @@ jobs:
                   return {}
           folder = try_get("Folder read", rm + "/folders/" + vm["folderId"])
           cloud = try_get("Cloud read", rm + "/clouds/" + folder["cloudId"]) if folder.get("cloudId") else {}
-          org = cloud.get("organizationId")
-          if not org:
-              organizations = try_get("Organizations read", orgapi + "/organizations").get("organizations", [])
-              if len(organizations) == 1:
-                  org = organizations[0]["id"]
-              else:
-                  print("Organization count:", len(organizations))
-          if org:
-              print("Organization ID:", org)
-              settings = try_get("OS Login settings", orgapi + "/organizations/" + org + "/osLoginSettings")
-              print("SSH certificates enabled:", settings.get("sshCertificateSettings", {}).get("enabled"))
-              query = urllib.parse.urlencode({"organizationId":org,"filter":'subject_id="' + key["service_account_id"] + '"'})
-              profiles = try_get("Service account profile read", orgapi + "/osLoginProfiles?" + query)
-              matches = profiles.get("profiles", [])
-              print("Matching profile logins:", [p["login"] for p in matches])
-              if "profiles" in profiles and not matches:
-                  operation = request(orgapi + "/osLoginProfiles", token, json.dumps({"organizationId":org,"subjectId":key["service_account_id"],"login":"yc-sa-cloudswitch-cd","homeDirectory":"/home/yc-sa-cloudswitch-cd","shell":"/bin/bash"}).encode())
-                  for _ in range(15):
-                      if operation.get("done"):
-                          break
-                      time.sleep(2)
-                      operation = request("https://operation.api.cloud.yandex.net/operations/" + operation["id"],token)
-                  if operation.get("error") or not operation.get("done"):
-                      raise SystemExit("Profile creation not confirmed; operation error code: " + str(operation.get("error",{}).get("code")))
-                  print("Created OS Login profile: yc-sa-cloudswitch-cd")
-              elif profiles and not matches:
-                  print("Profile list response omitted profiles; checking explicitly")
-                  operation = request(orgapi + "/osLoginProfiles", token, json.dumps({"organizationId":org,"subjectId":key["service_account_id"],"login":"yc-sa-cloudswitch-cd","homeDirectory":"/home/yc-sa-cloudswitch-cd","shell":"/bin/bash"}).encode())
-                  for _ in range(15):
-                      if operation.get("done"):
-                          break
-                      time.sleep(2)
-                      operation = request("https://operation.api.cloud.yandex.net/operations/" + operation["id"],token)
-                  if operation.get("error") or not operation.get("done"):
-                      raise SystemExit("Profile creation not confirmed; operation error code: " + str(operation.get("error",{}).get("code")))
-                  print("Created OS Login profile: yc-sa-cloudswitch-cd")
-          print("OS Login setup finished; no VM settings changed.")
+          print("Folder ID:",vm["folderId"])
+          print("Subnet:",vm["networkInterfaces"][0]["subnetId"])
+          print("Cloud ID:",folder.get("cloudId"))
+          cr = "https://container-registry.api.cloud.yandex.net/container-registry/v1"
+          regs = try_get("Registry list",cr+"/registries?folderId="+vm["folderId"])
+          print("Registries:",[(r["name"],r["id"]) for r in regs.get("registries",[])])
+          q = try_get("Compute quota","https://quota-manager.api.cloud.yandex.net/quota-manager/v1/quotaLimits?resource.id="+folder.get("cloudId","")+"&resource.type=resource-manager.cloud&service=compute")
+          print("Quota:",[(x.get("quotaId"),x.get("usage"),x.get("limit")) for x in q.get("quotaLimits",[]) if any(k in x.get("quotaId","") for k in ("Disks.size","instances.count","instanceCores","instanceMemory"))])
           PY
