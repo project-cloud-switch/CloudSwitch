@@ -32,6 +32,7 @@ public static class InfrastructureExtensions
         services.AddScoped<UserRepository>();
         services.AddScoped<UnitOfWork>();
         services.AddSingleton<DatabaseReadiness>();
+        services.AddOptions<HealthObservationOptions>().Bind(configuration.GetSection("Health")).ValidateDataAnnotations().ValidateOnStart();
         services.AddOptions<ModuleCatalogOptions>().Bind(configuration.GetSection("Terraform"))
             .Validate(options => HasValidAnnotations(options) && options.Modules.All(HasValidAnnotations)
                 && options.Modules.Select(module => (module.Id, module.Provider)).Distinct().Count() == options.Modules.Count,

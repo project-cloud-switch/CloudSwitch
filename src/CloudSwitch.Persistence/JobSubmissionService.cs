@@ -1,6 +1,8 @@
 using CloudSwitch.Persistence.Domain;
 using MassTransit;
 using CloudSwitch.Persistence.Repositories;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace CloudSwitch.Persistence;
 
@@ -22,8 +24,12 @@ public sealed class JobSubmissionService(
     JobRepository jobs,
     UnitOfWork unitOfWork,
     IPublishEndpoint publisher,
-    ApprovedModules modules)
+    ApprovedModules modules,
+    IOptions<AccessOptions> access,
+    IOptions<SourceOptions> sources,
+    CloudSwitchDbContext? db = null)
 {
+    private readonly CloudSwitchDbContext database = db ?? unitOfWork.Db;
     public async Task<SubmissionResult> SubmitAsync(SubmitJob command, CancellationToken ct)
     {
         if (command.DeploymentId == Guid.Empty || command.UserId == Guid.Empty || command.TargetConfigurationId == Guid.Empty
@@ -53,11 +59,23 @@ public sealed class JobSubmissionService(
             throw Reject(RejectionKind.NotFound, "deployment_not_found", "Deployment was not found.");
         if (await jobs.HasActiveAsync(deployment.Id, ct))
             throw Reject(RejectionKind.Conflict, "active_job_exists", "A migration is already active for this deployment.");
+
+        var traffic = deployment.Definition.Traffic;
+        var recordName = traffic.RecordName;
+        var normalizedEntrypoint = TrafficGuard.NormalizeEntrypoint(traffic.Driver, traffic.ZoneReference, recordName);
+
+        if (database.Database.IsNpgsql())
+        {
+            await database.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(hashtextextended({normalizedEntrypoint}, 0))", ct);
+        }
+
         var target = await targets.FindAsync(deployment.Id, command.TargetConfigurationId, ct)
             ?? throw Reject(RejectionKind.NotFound, "target_not_found", "Target configuration was not found.");
         var approved = modules.Find(target.Configuration.ModuleId, target.Configuration.Provider);
         if (approved is null || approved.Source != target.Configuration.ModuleSource || approved.Revision != target.Configuration.ModuleRevision
-            || target.Configuration.Inputs.Keys.Except(approved.AllowedInputs).Any())
+            || target.Configuration.Inputs.Keys.Except(approved.AllowedInputs).Any()
+            || approved.ValidateInputs(target.Configuration.Inputs) is not null)
             throw Reject(RejectionKind.Conflict, "target_not_approved", "The target module is no longer approved. Update the target before submitting.");
 
         var credentials = deployment.Definition.Application.SecretReferences.Values
@@ -65,6 +83,27 @@ public sealed class JobSubmissionService(
             .Concat(new[] { deployment.Definition.Application.ImagePullSecretReference, deployment.Definition.Traffic.CredentialReference });
         if (credentials.Any(reference => reference is not null && !reference.StartsWith("vault://", StringComparison.Ordinal)))
             throw Reject(RejectionKind.Conflict, "vault_reference_required", "Update legacy credential references to vault://path#key before submitting a new job.");
+
+        if (ReferenceAccess.FindDenied(deployment.UserId,
+            ReferenceAccess.Collect(deployment.Definition).Concat(ReferenceAccess.Collect(target.Configuration)),
+            deployment.Definition.Traffic, access.Value, "traffic") is not null)
+            {
+                throw Reject(RejectionKind.Conflict, "reference_access_denied",
+                    "A credential or DNS zone reference is not permitted for this account. Update the configuration before submitting.");
+            }
+
+        var trafficGuard = await database.TrafficGuards
+            .Where(g => (g.NormalizedEntrypoint == normalizedEntrypoint || g.DeploymentId == deployment.Id)
+                && (g.State == TrafficGuardState.Active || g.State == TrafficGuardState.Uncertain))
+            .FirstOrDefaultAsync(ct);
+        if (trafficGuard is not null)
+        {
+            throw Reject(RejectionKind.Conflict,
+                trafficGuard.State == TrafficGuardState.Uncertain ? "traffic_state_uncertain" : "traffic_entrypoint_busy",
+                trafficGuard.State == TrafficGuardState.Uncertain
+                    ? $"Traffic routing for '{trafficGuard.RecordName}' is uncertain and requires authorized reconciliation."
+                    : $"Traffic routing for '{trafficGuard.RecordName}' is already owned by an active migration.");
+        }
 
         var runtime = await deployments.FindRuntimeAsync(deployment.Id, ct);
         var source = new SourceDeploymentSnapshot(
@@ -74,6 +113,20 @@ public sealed class JobSubmissionService(
         if (source.Provider == target.Configuration.Provider)
             throw Reject(RejectionKind.Conflict, "target_is_active", "Choose a target provider different from the currently active provider.");
 
+        var sourceRule = sources.Value.Find(source.Provider);
+        if (sourceRule is null)
+            throw Reject(RejectionKind.Conflict, "unsupported_provider_combination",
+                "Migration from the active provider is not supported.");
+        if (!sourceRule.AllowsTarget(target.Configuration.Provider))
+            throw Reject(RejectionKind.Conflict, "unsupported_provider_combination",
+                "Migration between the active source provider and the selected target provider is not supported.");
+
+        var activeIsOriginalSource = source.Provider == deployment.Definition.SourceProvider;
+        if (activeIsOriginalSource && deployment.Definition.SourceResource is null)
+            throw Reject(RejectionKind.Conflict, "source_identity_required",
+                "Update the deployment with its source resource before submitting a migration.");
+
+        source = source with { Resource = activeIsOriginalSource ? deployment.Definition.SourceResource : null };
         if (command.Trigger == JobTrigger.Automatic)
         {
             var health = await deployments.FindHealthAsync(deployment.Id, ct);
@@ -81,7 +134,7 @@ public sealed class JobSubmissionService(
             if (!deployment.Definition.MonitoringEnabled || deployment.Definition.Recovery.Mode != RecoveryMode.Automatic
                 || deployment.Definition.Recovery.TargetConfigurationId != target.Id || incident is null || incident.ResolvedAt is not null
                 || health is null || health.Status != DeploymentHealthStatus.Unhealthy || health.IncidentId != command.IncidentId
-                || health.Sequence != command.HealthSequence || health.ConfigurationRevision != deployment.Revision
+                || health.Sequence != command.HealthSequence || health.ConfigurationRevision != deployment.ObservationRevision
                 || health.RuntimeRevision != source.RuntimeRevision)
                 throw Reject(RejectionKind.Conflict, "stale_recovery", "The recovery policy or current health no longer permits this automatic job.");
         }
@@ -95,6 +148,8 @@ public sealed class JobSubmissionService(
             command.IdempotencyKey, command.IncidentId, command.CorrelationId, now);
         var request = job.Request.ToContract();
         jobs.Add(job);
+        database.TrafficGuards.Add(TrafficGuard.Create(deployment.Id, deployment.Definition.Traffic.Driver,
+            deployment.Definition.Traffic.ZoneReference, recordName, job.Id, now));
         await publisher.Publish(request, publish =>
         {
             publish.MessageId = request.EventId;

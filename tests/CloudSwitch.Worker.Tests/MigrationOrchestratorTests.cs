@@ -93,6 +93,30 @@ public sealed class MigrationOrchestratorTests
     }
 
     [Fact]
+    public async Task Frozen_reference_outside_user_namespace_is_rejected_before_provisioning()
+    {
+        await using var context = await WorkerTestContext.StartAsync();
+        var request = WorkerTestContext.Request();
+        request = request with
+        {
+            Specification = request.Specification with
+            {
+                SecretReferences = new Dictionary<string, string>
+                {
+                    ["DB_PASSWORD"] = $"vault://users/{Guid.NewGuid():D}/db#password"
+                }
+            }
+        };
+        context.Store.RegisterJob(request);
+
+        var outcome = await context.Orchestrator(executor: new ThrowingExecutor()).ExecuteMigrationAsync(request);
+
+        Assert.Equal("REFERENCE_ACCESS_DENIED", outcome.ErrorCode);
+        Assert.DoesNotContain(context.Harness.Published.Select<JobStatusChanged>(),
+            item => item.Context.Message.Phase == MigrationPhase.Provisioning);
+    }
+
+    [Fact]
     public async Task Unexpected_exception_exposes_no_raw_secrets_in_events_or_logs()
     {
         await using var context = await WorkerTestContext.StartAsync();
@@ -105,6 +129,94 @@ public sealed class MigrationOrchestratorTests
         Assert.DoesNotContain(ThrowingExecutor.Secret, string.Join("\n", logger.Messages));
         Assert.All(context.Harness.Published.Select<JobStatusChanged>(), item =>
             Assert.DoesNotContain(ThrowingExecutor.Secret, JsonSerializer.Serialize(item.Context.Message)));
+    }
+
+    [Fact]
+    public async Task Routing_boundaries_receive_the_same_fencing_and_frozen_execution_context()
+    {
+        await using var context = await WorkerTestContext.StartAsync();
+        var request = WorkerTestContext.Request();
+        request = request with { Specification = request.Specification with
+        {
+            TargetConfigurationRevision = 4,
+            TargetModuleSource = "simulation://module",
+            TargetInputs = new Dictionary<string, string> { ["region"] = "test" },
+            TargetSecretReferences = new Dictionary<string, string>
+            {
+                ["TARGET"] = $"vault://users/{request.UserId:D}/target#token"
+            },
+            TrafficZoneReference = "zone.example.test",
+            TrafficCredentialReference = $"vault://users/{request.UserId:D}/dns#token"
+        } };
+        context.Store.RegisterJob(request);
+        var routing = new CapturingRouting();
+        var outcome = await context.Orchestrator(routing: routing).ExecuteMigrationAsync(request);
+
+        Assert.True(outcome.IsSuccess);
+        Assert.Equal(3, routing.Contexts.Count);
+        Assert.All(routing.Contexts, execution =>
+        {
+            Assert.Equal(request.JobId, execution.JobId);
+            Assert.Equal(request.DeploymentId, execution.DeploymentId);
+            Assert.Equal(request.UserId, execution.UserId);
+            Assert.Equal(1, execution.FencingToken);
+            Assert.False(string.IsNullOrWhiteSpace(execution.StateFingerprint));
+            Assert.Same(request.Specification, execution.Specification);
+            Assert.Equal("zone.example.test", execution.Specification.TrafficZoneReference);
+            Assert.EndsWith("/4", execution.ExpectedApplicationIdentity);
+        });
+        Assert.Single(routing.Contexts.Select(execution => execution.StateFingerprint).Distinct());
+    }
+
+    private sealed class CapturingRouting : ITrafficRoutingService
+    {
+        public List<RoutingExecutionContext> Contexts { get; } = [];
+
+        public Task<RoutingInspectionResult> InspectAsync(string domain, string expectedTargetEndpoint,
+            string? provider, RoutingExecutionContext execution, CancellationToken cancellationToken = default)
+        {
+            Contexts.Add(execution);
+            return Task.FromResult(RoutingInspectionResult.PointsToSource("http://source.example.test"));
+        }
+
+        public Task<RoutingResult> CutoverAsync(string domain, string targetEndpoint, string? provider,
+            RoutingExecutionContext execution, CancellationToken cancellationToken = default)
+        {
+            Contexts.Add(execution);
+            return Task.FromResult(RoutingResult.Success($"https://{domain}"));
+        }
+
+        public Task<RoutingResult> VerifyEntrypointAsync(string domain, string healthPath,
+            RoutingExecutionContext execution, CancellationToken cancellationToken = default)
+        {
+            Contexts.Add(execution);
+            return Task.FromResult(RoutingResult.Success($"https://{domain}{healthPath}"));
+        }
+    }
+
+    [Fact]
+    public async Task Phase_timeout_persists_terminal_failure_with_a_fresh_bounded_token()
+    {
+        await using var context = await WorkerTestContext.StartAsync();
+        var request = WorkerTestContext.Request();
+        context.Store.RegisterJob(request);
+        var outcome = await context.Orchestrator(health: new SlowHealthValidator(),
+            workerOptions: new WorkerOptions { PhaseTimeoutSeconds = 1, OverallTimeoutSeconds = 10 }).ExecuteMigrationAsync(request);
+
+        Assert.Equal("PHASE_TIMEOUT", outcome.ErrorCode);
+        var terminal = context.Harness.Published.Select<JobStatusChanged>().Select(item => item.Context.Message).Last();
+        Assert.Equal(JobStatus.Failed, terminal.Status);
+        Assert.Equal("PHASE_TIMEOUT", terminal.ErrorCode);
+    }
+
+    private sealed class SlowHealthValidator : ITargetHealthValidator
+    {
+        public async Task<HealthValidationResult> ValidateAsync(string targetEndpoint, HealthCheckPolicy? policy,
+            string expectedApplicationIdentity, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return HealthValidationResult.Healthy();
+        }
     }
 
     private sealed class ThrowingExecutor : IInfrastructureExecutor

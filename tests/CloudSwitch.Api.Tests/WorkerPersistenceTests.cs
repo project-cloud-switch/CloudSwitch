@@ -119,11 +119,83 @@ public sealed class WorkerPersistenceTests(DatabaseFixture fixture)
         var runtime = await db.Runtimes.SingleAsync(item => item.DeploymentId == request.DeploymentId);
         Assert.Equal(1, runtime.Revision);
         Assert.Equal(actual.TargetEndpoint, runtime.Endpoint);
+        var guard = await db.TrafficGuards.SingleAsync(item => item.DeploymentId == request.DeploymentId);
+        Assert.Equal(Domain.TrafficGuardState.Cleared, guard.State);
+        Assert.NotNull(guard.ClearedAt);
+        Assert.Equal("system", guard.ClearedBy);
         foreach (var progress in history)
         {
             var outgoing = await db.Set<OutboxMessage>().SingleAsync(message => message.MessageId == progress.EventId);
             Assert.Equal(progress.CorrelationId, outgoing.CorrelationId);
         }
+    }
+
+    [DatabaseFact]
+    public async Task Execution_uses_frozen_target_after_current_target_changes_and_soft_delete_with_multiple_provider_targets()
+    {
+        using var client = Client();
+        var deployment = await PersistenceTests.CreateDeploymentAsync(client);
+        var selected = await PersistenceTests.CreateTargetAsync(client, deployment.Id);
+        await PersistenceTests.CreateTargetAsync(client, deployment.Id);
+        using var response = await PersistenceTests.SubmitAsync(client, deployment.Id, selected.Id, "frozen-current-target");
+        response.EnsureSuccessStatusCode();
+        var accepted = (await response.Content.ReadFromJsonAsync<JobResponse>())!;
+        await using var db = fixture.CreateDb();
+        var request = (await db.Jobs.SingleAsync(job => job.Id == accepted.Id)).Request.ToContract();
+        Assert.Equal(selected.Id, request.Specification.TargetConfigurationId);
+        Assert.Equal(1, request.Specification.TargetConfigurationRevision);
+        var originalSource = request.Specification.TargetModuleSource;
+
+        var current = await db.Targets.SingleAsync(target => target.Id == selected.Id);
+        current.UpdateConfiguration(new Domain.TargetDefinition("local", "local-stateless-v1", "changed://module", "v2",
+            new Dictionary<string, string> { ["region"] = "changed" }), DateTimeOffset.UtcNow);
+        current.Delete(DateTimeOffset.UtcNow);
+        await db.SaveChangesAsync();
+        Assert.True(current.IsDeleted);
+        Assert.Equal(3, current.Revision);
+
+        var orchestrator = new MigrationOrchestrator(new DeterministicInfrastructureExecutor(), new DeterministicHealthValidator(),
+            new DeterministicTrafficRoutingService(), Store(), Options.Create(new WorkerOptions { Simulation = true }),
+            NullLogger<MigrationOrchestrator>.Instance);
+        Assert.True((await orchestrator.ExecuteMigrationAsync(request)).IsSuccess);
+
+        var frozen = (await db.Jobs.SingleAsync(job => job.Id == accepted.Id)).Request.Specification.Migration!.Target;
+        Assert.Equal(1, frozen.Revision);
+        Assert.Equal(originalSource, frozen.ModuleSource);
+        Assert.NotEqual(current.Configuration.ModuleSource, frozen.ModuleSource);
+    }
+
+    [DatabaseFact]
+    public async Task Unexpected_execution_failure_persists_only_safe_progress()
+    {
+        using var client = Client();
+        var request = await SubmitAsync(client);
+        var orchestrator = new MigrationOrchestrator(new SecretThrowingExecutor(), new DeterministicHealthValidator(),
+            new DeterministicTrafficRoutingService(), Store(), Options.Create(new WorkerOptions { Simulation = true }),
+            NullLogger<MigrationOrchestrator>.Instance, Options.Create(new AccessOptions()));
+        var outcome = await orchestrator.ExecuteMigrationAsync(request);
+        Assert.Equal("UNHANDLED_EXECUTION_ERROR", outcome.ErrorCode);
+
+        await using var db = fixture.CreateDb();
+        var job = await db.Jobs.SingleAsync(item => item.Id == request.JobId);
+        Assert.Equal("UNHANDLED_EXECUTION_ERROR", job.ErrorCode);
+        Assert.DoesNotContain(SecretThrowingExecutor.Secret, job.ErrorMessage);
+        var events = await db.JobEvents.Where(item => item.JobId == request.JobId).ToListAsync();
+        Assert.NotEmpty(events);
+        Assert.All(events, item => Assert.DoesNotContain(SecretThrowingExecutor.Secret, item.Event.ErrorMessage));
+
+        var history = await client.GetFromJsonAsync<List<JobStatusChanged>>($"/api/v1/jobs/{request.JobId}/events");
+        Assert.NotNull(history);
+        Assert.All(history, item => Assert.DoesNotContain(SecretThrowingExecutor.Secret, item.ErrorMessage));
+    }
+
+    private sealed class SecretThrowingExecutor : IInfrastructureExecutor
+    {
+        public const string Secret = "synthetic-db-password";
+        public Task<ProvisioningResult> ProvisionAsync(ProvisioningRequest request, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException($"database password='{Secret}'");
+        public Task<ReconciliationResult> ReconcileAsync(ReconciliationRequest request, CancellationToken cancellationToken = default)
+            => Task.FromResult(ReconciliationResult.NotFound());
     }
 
     private sealed class FailProgressSave : SaveChangesInterceptor

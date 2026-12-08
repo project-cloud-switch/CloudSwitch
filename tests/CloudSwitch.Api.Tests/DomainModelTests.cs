@@ -148,6 +148,7 @@ public sealed class DomainModelTests
             Assert.Equal(migration.Application.Port, mapped.Specification.ContainerPort);
             Assert.Equal(migration.Application.CpuMillicores / 1000d, mapped.Specification.CpuCores);
             Assert.Equal(migration.Traffic.RecordName, mapped.Specification.EntrypointDomain);
+            Assert.Equal(migration.Target.Revision, mapped.Specification.TargetConfigurationRevision);
         }
     }
 

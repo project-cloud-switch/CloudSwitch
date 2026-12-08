@@ -39,6 +39,7 @@ public interface ITargetHealthValidator
     Task<HealthValidationResult> ValidateAsync(
         string targetEndpoint,
         HealthCheckPolicy? policy,
+        string expectedApplicationIdentity,
         CancellationToken cancellationToken = default);
 }
 
@@ -57,6 +58,7 @@ public sealed class DeterministicHealthValidator : ITargetHealthValidator
     public Task<HealthValidationResult> ValidateAsync(
         string targetEndpoint,
         HealthCheckPolicy? policy,
+        string expectedApplicationIdentity,
         CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)

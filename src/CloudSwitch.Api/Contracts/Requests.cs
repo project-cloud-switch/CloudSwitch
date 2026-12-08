@@ -1,4 +1,5 @@
 using CloudSwitch.Contracts;
+using System.Text.Json.Serialization;
 
 namespace CloudSwitch.Api.Contracts;
 
@@ -18,6 +19,14 @@ public sealed record DeploymentDefinitionDto
     public required TrafficConfiguration Traffic { get; init; }
     public RecoveryPolicy Recovery { get; init; } = new();
     public bool MonitoringEnabled { get; init; } = true;
+    public SourceResourceDto? SourceResource { get; init; }
+}
+
+public sealed record SourceResourceDto
+{
+    public required string Type { get; init; }
+    public required string FolderId { get; init; }
+    public required string ResourceId { get; init; }
 }
 
 public sealed record TargetRequest
@@ -29,3 +38,11 @@ public sealed record TargetRequest
 }
 
 public sealed record JobRequest(Guid TargetConfigurationId);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MonitoringUpdateRequest
+{
+    public required HealthCheckPolicy HealthCheck { get; init; }
+    public required RecoveryPolicy Recovery { get; init; }
+    public required bool MonitoringEnabled { get; init; }
+}
