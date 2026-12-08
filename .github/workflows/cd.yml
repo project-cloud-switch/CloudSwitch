@@ -1,62 +1,80 @@
-name: CD (Yandex Cloud VM)
-
+name: CD (Yandex Cloud COI)
 on:
+  push:
+    branches: [ci/yc-vm-deploy]
   workflow_run:
     workflows: [CI]
     types: [completed]
     branches: [main]
-
 concurrency:
-  group: yc-demo-deploy
+  group: yc-coi-demo
   cancel-in-progress: false
-
+permissions:
+  contents: read
 jobs:
   deploy:
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
-      vars.YC_DEPLOY_ENABLED == 'true'
+      github.event_name == 'push' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+    timeout-minutes: 25
     env:
-      SHA: ${{ github.event.workflow_run.head_sha }}
-      GH_TOKEN: ${{ github.token }}
-      YC_HOST: ${{ secrets.YC_HOST }}
-      YC_USER: ${{ secrets.YC_USER }}
-      YC_SSH_KEY: ${{ secrets.YC_SSH_KEY }}
-      YC_KNOWN_HOSTS: ${{ secrets.YC_KNOWN_HOSTS }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
-      - name: Build and push
+      - name: Prepare registry and demo credentials
+        env:
+          YC_KEY: ${{ secrets.YC_SERVICE_ACCOUNT_KEY }}
+        run: python3 deploy/prepare-coi.py
+      - name: Build and push images
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "$YC_IAM_TOKEN" | docker login cr.yandex -u iam --password-stdin
           for service in Api Worker; do
-            tag="$image-${service,,}:$SHA"
+            tag="$IMAGE_PREFIX-${service,,}:$SHA"
             docker build --build-arg SERVICE="$service" -t "$tag" .
             docker push "$tag"
           done
-      - name: Deploy and verify readiness
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          realm = json.loads(Path("docker/keycloak/cloudswitch-realm.json").read_text())
+          for user in realm["users"]:
+              for credential in user["credentials"]:
+                  credential["value"] = "${DEMO_PASSWORD}"
+          for client in realm["clients"]:
+              if client["clientId"] == "cloudswitch-dev":
+                  client["secret"] = "${DEMO_CLIENT_SECRET}"
+          Path("deploy/coi-realm.json").write_text(json.dumps(realm))
+          PY
+          docker build -f deploy/keycloak.Dockerfile -t "$IMAGE_PREFIX-keycloak:$SHA" .
+          docker push "$IMAGE_PREFIX-keycloak:$SHA"
+          docker logout cr.yandex
+      - name: Deploy COI VM
+        id: deploy
+        uses: yc-actions/yc-coi-deploy@b86eadd3ed02827a2261c30fe9a32461f0fb8136
+        with:
+          yc-sa-json-credentials: ${{ secrets.YC_SERVICE_ACCOUNT_KEY }}
+          folder-id: b1g7eopkcj7jdc6nn87k
+          vm-name: cloudswitch-demo
+          vm-service-account-id: ${{ env.YC_RUNTIME_SA }}
+          vm-zone-id: ru-central1-d
+          vm-subnet-id: fl89fuh904ocitb7dq2s
+          vm-cores: 2
+          vm-core-fraction: 20
+          vm-memory: 4Gb
+          vm-disk-type: network-ssd
+          vm-disk-size: 15Gb
+          user-data-path: deploy/coi-user-data.yaml
+          docker-compose-path: deploy/coi-compose.yaml
+      - name: Verify public readiness
+        env:
+          PUBLIC_IP: ${{ steps.deploy.outputs.public-ip }}
         run: |
-          set -euo pipefail
-          # Never deploy an older successful CI run over newer main.
-          current="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
-          if [[ "$current" != "$SHA" ]]; then exit 0; fi
-          : "${YC_HOST:?missing YC_HOST}" "${YC_USER:?missing YC_USER}" "${YC_SSH_KEY:?missing YC_SSH_KEY}" "${YC_KNOWN_HOSTS:?missing YC_KNOWN_HOSTS}"
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$YC_SSH_KEY" > ~/.ssh/id_ed25519
-          printf '%s\n' "$YC_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
-          remote="$YC_USER@$YC_HOST"
-          ssh_args=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/id_ed25519)
-          tar -czf - deploy docker/keycloak/cloudswitch-realm.json docker/rabbitmq/definitions.json |
-            ssh "${ssh_args[@]}" "$remote" 'umask 077; mkdir -p "$HOME/cloudswitch-deploy"; tar -xzf - -C "$HOME/cloudswitch-deploy"'
-          printf '%s\n' "$GH_TOKEN" | ssh "${ssh_args[@]}" "$remote" "bash ~/cloudswitch-deploy/deploy/deploy.sh 'ghcr.io/${GITHUB_REPOSITORY,,}' '$SHA' '$GITHUB_ACTOR'"
+          python3 deploy/verify-coi.py
