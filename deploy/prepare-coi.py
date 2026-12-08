@@ -5,11 +5,21 @@ def request(url, token=None, body=None):
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers), timeout=20) as response:
-            return json.load(response)
-    except urllib.error.HTTPError as error:
-        raise SystemExit(f"YC API returned HTTP {error.code}") from None
+    # Retry transient failures only for reads and IAM token exchange.
+    # Never blindly repeat a registry creation request.
+    attempts = 5 if body is None or url.endswith("/iam/v1/tokens") else 1
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers), timeout=15) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 500, 502, 503, 504) or attempt == attempts - 1:
+                raise SystemExit(f"YC API returned HTTP {error.code}") from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == attempts - 1:
+                raise SystemExit("YC API network connection failed after bounded retries") from None
+        print(f"Transient YC API failure; retry {attempt + 1}/{attempts - 1}", flush=True)
+        time.sleep(min(2 ** (attempt + 1), 10))
 key = json.loads(os.environ.pop("YC_KEY"))
 iam_url = "https://iam.api.cloud.yandex.net/iam/v1/tokens"
 now = int(time.time())
