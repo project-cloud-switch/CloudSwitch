@@ -54,5 +54,26 @@ jobs:
               if image_id:
                   image = request(api + "/images/" + image_id,token)
                   print("Boot image:",image.get("name"),"family:",image.get("family"),"os:",image.get("os"))
+          import urllib.parse
+          rm = "https://resource-manager.api.cloud.yandex.net/resource-manager/v1"
+          orgapi = "https://organization-manager.api.cloud.yandex.net/organization-manager/v1"
+          def try_get(label, url):
+              try:
+                  value = request(url, token)
+                  print(label + ": OK")
+                  return value
+              except SystemExit as error:
+                  print(label + ": " + str(error))
+                  return {}
+          folder = try_get("Folder read", rm + "/folders/" + vm["folderId"])
+          cloud = try_get("Cloud read", rm + "/clouds/" + folder["cloudId"]) if folder.get("cloudId") else {}
+          org = cloud.get("organizationId")
+          if org:
+              print("Organization ID:", org)
+              settings = try_get("OS Login settings", orgapi + "/organizations/" + org + "/osLoginSettings")
+              print("SSH certificates enabled:", settings.get("sshCertificateSettings", {}).get("enabled"))
+              query = urllib.parse.urlencode({"organizationId":org,"filter":'subject_id="' + key["service_account_id"] + '"'})
+              profiles = try_get("Service account profile read", orgapi + "/osLoginProfiles?" + query)
+              print("Matching profile logins:", [p["login"] for p in profiles.get("profiles",[])])
           print("Read-only inspection complete; no VM changes made.")
           PY
