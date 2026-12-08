@@ -410,7 +410,7 @@
                 "volumeMounts": [
                   {
                     "name": "data",
-                    "mountPath": "/opt/keycloak/data"
+                    "mountPath": "/opt/keycloak/data/h2"
                   }
                 ],
                 "readinessProbe": {
