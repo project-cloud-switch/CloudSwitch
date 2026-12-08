@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CloudSwitch · Deployments</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body><header><div class="shell top"><a class="brand" href="/"><span class="logo">CS</span>CloudSwitch</a><span class="muted">Demo · Kubernetes</span></div></header>
+<main class="shell">
+<div class="heading"><div><p class="eyebrow">Infrastructure / Overview</p><h1>Deployments</h1><p class="muted">Manage your registered applications.</p></div><button id="refresh" type="button" disabled>Refresh</button></div>
+<div class="metrics"><section><span>API status</span><strong id="health">Checking…</strong></section><section><span>Deployments loaded</span><strong id="count">—</strong></section><section><span>Monitoring enabled</span><strong id="monitored">—</strong></section></div>
+<section class="panel" id="login-panel"><h2>Sign in to the demo</h2><p class="muted" id="availability">Checking secure connection…</p><form id="login" class="login-row"><label class="sr-only" for="password">Demo password</label><input id="password" type="password" autocomplete="current-password" placeholder="Demo password" required disabled><button id="signin" disabled>Sign in</button></form><p id="auth-message" role="status" class="muted"></p></section>
+<div id="workspace" hidden>
+<section class="panel"><div class="panel-head"><div><h2>Deployment inventory</h2><p class="muted small">Live CloudSwitch API · Demo account</p></div><input id="search" type="search" placeholder="Filter deployments" aria-label="Filter deployments"></div><div id="message" class="message" role="status">Loading…</div><div class="table-wrap" id="table-wrap" hidden><table><thead><tr><th>Deployment</th><th>Provider</th><th>Environment</th><th>Monitoring</th><th>Updated</th></tr></thead><tbody id="rows"></tbody></table></div><div class="panel-foot"><span id="updated">—</span><button id="logout" class="secondary" type="button">Sign out</button></div></section>
+<section class="panel"><h2>Create deployment</h2><p class="muted">Registers an application through the real API. No cloud resource is provisioned by registration.</p><form id="create"><div class="fields">
+<label>Name<input name="name" required maxlength="120" placeholder="Example application"></label>
+<label>Environment<input name="environment" required maxlength="64" value="development"></label>
+<label>Source provider<input name="provider" value="yandex" readonly></label>
+<label>Source endpoint<input name="endpoint" type="url" value="https://app.example.test" required></label>
+<label>Container image<input name="image" value="nginx:1.28-alpine" required></label>
+<label>Port<input name="port" type="number" value="80" min="1" max="65535" required></label>
+<label>CPU (millicores)<input name="cpu" type="number" value="500" min="100" max="64000" required></label>
+<label>Memory (MB)<input name="memory" type="number" value="256" min="64" max="262144" required></label>
+<label>Health path<input name="path" value="/" required maxlength="512"></label>
+<label>Traffic DNS name<input name="record" value="app.example.test" required></label>
+</div><label class="check"><input name="monitor" type="checkbox"> Enable monitoring</label><p class="muted small">Source hosts must be approved by the API. Demo recovery: NotifyOnly; traffic driver: simulation.</p><div class="actions"><button id="submit" type="submit">Create deployment</button><span id="create-message" role="status"></span></div></form></section></div>
+<footer><span>CloudSwitch · Yandex Cloud</span><a href="/openapi/v1.json">OpenAPI specification ↗</a></footer></main></body></html>

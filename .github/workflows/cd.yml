@@ -1,0 +1,65 @@
+name: CD (Yandex Cloud K3s)
+on:
+  push:
+    branches: [ci/yc-vm-deploy]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+concurrency:
+  group: yc-demo-deploy
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - name: Prepare registry and demo credentials
+        env:
+          YC_KEY: ${{ secrets.YC_SERVICE_ACCOUNT_KEY }}
+        run: python3 deploy/prepare-yc.py
+      - name: Build and push images
+        run: |
+          set -euo pipefail
+          echo "$YC_IAM_TOKEN" | docker login cr.yandex -u iam --password-stdin
+          for service in Api Worker; do
+            tag="$IMAGE_PREFIX-${service,,}:$SHA"
+            docker build --build-arg SERVICE="$service" -t "$tag" .
+            docker push "$tag"
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          realm = json.loads(Path("docker/keycloak/cloudswitch-realm.json").read_text())
+          for user in realm["users"]:
+              for credential in user["credentials"]:
+                  credential["value"] = "${DEMO_PASSWORD}"
+          for client in realm["clients"]:
+              if client["clientId"] == "cloudswitch-dev":
+                  client["secret"] = "${DEMO_CLIENT_SECRET}"
+          Path("deploy/coi-realm.json").write_text(json.dumps(realm))
+          PY
+          docker build -f deploy/keycloak.Dockerfile -t "$IMAGE_PREFIX-keycloak:$SHA" .
+          docker push "$IMAGE_PREFIX-keycloak:$SHA"
+          docker logout cr.yandex
+      - name: Provision or update K3s node
+        env:
+          CF_TUNNEL_TOKEN: ${{ secrets.CF_TUNNEL_TOKEN }}
+          CLOUDSWITCH_WEB_PASSWORD: ${{ secrets.CLOUDSWITCH_WEB_PASSWORD }}
+        run: python3 deploy/k8s/provision.py
+      - name: Verify Kubernetes rollout and readiness
+        run: python3 deploy/k8s/verify.py
