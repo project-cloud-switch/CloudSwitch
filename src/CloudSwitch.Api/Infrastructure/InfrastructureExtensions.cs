@@ -32,6 +32,7 @@ public static class InfrastructureExtensions
         services.AddScoped<UserRepository>();
         services.AddScoped<UnitOfWork>();
         services.AddSingleton<DatabaseReadiness>();
+        services.AddSingleton<CloudSwitch.Persistence.Diagnostics.CloudSwitchMetrics>();
         services.AddOptions<HealthObservationOptions>().Bind(configuration.GetSection("Health")).ValidateDataAnnotations().ValidateOnStart();
         services.AddOptions<ModuleCatalogOptions>().Bind(configuration.GetSection("Terraform"))
             .Validate(options => HasValidAnnotations(options) && options.Modules.All(HasValidAnnotations)

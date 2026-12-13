@@ -63,6 +63,7 @@ All `/api/v1` routes require authentication. Other users' resources return 404. 
 | GET | `/api/v1/jobs/{id}/events?afterSequence=0` | Read ordered events; also accepts `limit`. |
 | GET | `/health/live` | Anonymous process liveness. |
 | GET | `/health/ready` | Anonymous database/schema and broker checks; failure returns 503. |
+| GET | `/metrics` | Anonymous Prometheus text metrics for HTTP requests, errors and duration. Restrict external ingress access to telemetry endpoints. |
 
 Deployment/target GET, create and update responses include `ETag: "<revision>"`. PUT and DELETE require that value in `If-Match`: missing headers return 428; stale revisions return 412. Configuration cannot change while a job is active (409), except through the dedicated monitoring endpoint, which replaces only health-check/recovery settings and leaves the running job's immutable snapshot untouched. Soft deletion preserves history and never deletes source infrastructure. A recovery policy reference must be removed before deleting its target.
 
