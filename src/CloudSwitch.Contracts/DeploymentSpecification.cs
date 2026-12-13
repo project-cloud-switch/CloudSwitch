@@ -41,6 +41,12 @@ public sealed record DeploymentSpecification
     /// <summary>Provider handling traffic routing / DNS cutover (e.g. Cloudflare, Route53).</summary>
     public string? TrafficRoutingProvider { get; init; }
 
+    /// <summary>DNS time to live in seconds.</summary>
+    public int TrafficTtlSeconds { get; init; } = 60;
+
+    /// <summary>TLS mode expected at the public entrypoint.</summary>
+    public string TrafficTlsMode { get; init; } = "full_strict";
+
     /// <summary>Source module definition or path for the target provider (e.g. modules/selectel/container-vm).</summary>
     public string? TargetModuleSource { get; init; }
 
@@ -92,6 +98,8 @@ public sealed record DeploymentSpecification
             && Equals(HealthCheck, other.HealthCheck)
             && EntrypointDomain == other.EntrypointDomain
             && TrafficRoutingProvider == other.TrafficRoutingProvider
+            && TrafficTtlSeconds == other.TrafficTtlSeconds
+            && TrafficTlsMode == other.TrafficTlsMode
             && TargetModuleSource == other.TargetModuleSource
             && TargetModuleRevision == other.TargetModuleRevision
             && TrafficZoneReference == other.TrafficZoneReference
@@ -123,6 +131,8 @@ public sealed record DeploymentSpecification
         hash.Add(HealthCheck);
         hash.Add(EntrypointDomain);
         hash.Add(TrafficRoutingProvider);
+        hash.Add(TrafficTtlSeconds);
+        hash.Add(TrafficTlsMode);
         hash.Add(TargetModuleSource);
         hash.Add(TargetModuleRevision);
         hash.Add(TrafficZoneReference);

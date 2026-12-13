@@ -7,6 +7,7 @@ public enum ProbeStatusCategory
     Timeout,
     ConnectionFailure,
     DnsFailure,
+    CertificateFailure,
     SecurityPolicyViolation,
     Cancelled
 }

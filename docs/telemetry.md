@@ -13,6 +13,16 @@ Implemented metrics include:
 
 Serilog writes sanitized JSON to stdout with correlation and trace fields; raw exception messages and secrets are not emitted. OpenTelemetry exports traces through OTLP gRPC (`OpenTelemetry:Endpoint`, default `http://localhost:4317`) to Jaeger. Custom migration, Doctor and notification activities carry job/deployment/event correlation, while built-in ASP.NET Core, HttpClient and Npgsql instrumentation covers HTTP and database spans.
 
+## Real Terraform and Cloudflare execution
+
+Development Compose remains in deterministic simulation mode. Real execution starts only when `Worker:Simulation=false` and all of the following are configured: `Terraform:BackendConnection`, HTTPS `Vault:Address` with a token, and `Cloudflare:Enabled=true`. The Worker image contains pinned Terraform 1.13.5 and uses an isolated per-deployment PostgreSQL backend workspace. The Npgsql backend connection is converted to Terraform's PostgreSQL DSN; its password is passed only as `PGPASSWORD` to the Terraform process. Vault tokens and backend credentials must come from deployment secrets, never from checked-in configuration. Cloudflare API access uses the frozen job's `vault://...#...` credential reference and requires an active authorized zone, Zone Read, DNS Edit and SSL settings read/write permissions. DNS zone grants must also be assigned to the owning internal user through `Access:DnsZones`.
+
+Cloudflare settings are available through `Cloudflare:BaseAddress`, `RequestTimeoutSeconds`, `PropagationTimeoutSeconds`, `PollIntervalMilliseconds` and `ProbeTimeoutSeconds`. Supported migration TLS modes are `full_strict` (Cloudflare `strict`), `full` and `flexible`; records are proxied. `off` is rejected because a successful migration requires public HTTPS verification. TTL `1` has Cloudflare's automatic-TTL meaning; other values must be accepted by the zone's Cloudflare plan.
+
+Before any external write, Worker persists the prior and desired provider snapshots in `TrafficRouteStates` and marks job cutover uncertain. It re-reads and compares the zone, TLS setting and record before mutation. External edits, denied access and ambiguous timeouts stop execution; no HTTP mutation is retried blindly. After the write, the observed snapshot is persisted separately. A timeout or crash requires reconciliation rather than assuming failure or success. The owner-authorized `POST /api/v1/deployments/{id}/traffic-guard/reconcile` endpoint requires verified evidence and audits who cleared the guard.
+
+Public verification is bounded and requires both the desired provider record and the exact target application/revision identity from the HTTPS health response. HTTP 200 from an old or unrelated application is not success. Runtime activation and `Succeeded` occur only after this verification; source infrastructure is not deleted. The provider adapter tests use fakes only. No real-cloud cutover or provider smoke test has been performed.
+
 ## Docker Compose
 
 The Compose file builds API, Worker and Notifications images, applies migrations once and starts PostgreSQL, RabbitMQ, Keycloak, Jaeger, Prometheus, Elasticsearch, Kibana and Fluent Bit.
@@ -61,7 +71,8 @@ kubectl create secret generic cloudswitch-secrets -n cloudswitch \
   --from-literal=admin-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch;Password=cloudswitch-dev' \
   --from-literal=api-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch_api_login;Password=cloudswitch-api-dev' \
   --from-literal=worker-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch_worker_login;Password=cloudswitch-worker-dev' \
-  --from-literal=notifications-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch_notifications_login;Password=cloudswitch-notifications-dev'
+  --from-literal=notifications-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch_notifications_login;Password=cloudswitch-notifications-dev' \
+  --from-literal=terraform-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch_terraform_login;Password=cloudswitch-terraform-dev'
 kubectl apply -f docker/k8s/cloudswitch.yaml
 kubectl wait --for=condition=Available deployment/api deployment/worker deployment/notifications -n cloudswitch --timeout=300s
 ```

@@ -1,3 +1,5 @@
+FROM hashicorp/terraform:1.13.5 AS terraform
+
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY CloudSwitch.sln global.json ./
@@ -10,6 +12,7 @@ RUN dotnet publish src/CloudSwitch.Worker/CloudSwitch.Worker.csproj -c Release -
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /app/publish .
+COPY --from=terraform /bin/terraform /usr/local/bin/terraform
 ENV ASPNETCORE_URLS=http://0.0.0.0:80
 EXPOSE 80
 ENTRYPOINT ["dotnet", "CloudSwitch.Worker.dll"]

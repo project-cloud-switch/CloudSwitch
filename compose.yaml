@@ -111,6 +111,7 @@ services:
       RabbitMq__Password: cloudswitch-dev
       RabbitMq__ManagementUrl: http://rabbitmq:15672
       Worker__Simulation: "true"
+      Terraform__BackendConnection: Host=postgres;Database=cloudswitch;Username=cloudswitch_terraform_login;Password=cloudswitch-terraform-dev
       OpenTelemetry__Endpoint: http://jaeger:4317
     ports:
       - "127.0.0.1:5082:80"

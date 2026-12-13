@@ -13,6 +13,16 @@
 
 Serilog записывает sanitized JSON в stdout с correlation/trace fields; raw exception messages и секреты не выводятся. OpenTelemetry экспортирует traces через OTLP gRPC (`OpenTelemetry:Endpoint`, по умолчанию `http://localhost:4317`) в Jaeger. Пользовательские migration, Doctor и notification activities содержат job/deployment/event correlation, а встроенные ASP.NET Core, HttpClient и Npgsql instrumentation покрывают HTTP и database spans.
 
+## Реальные Terraform и Cloudflare
+
+Development Compose остаётся в deterministic simulation mode. Реальное выполнение запускается только при `Worker:Simulation=false` и одновременной настройке `Terraform:BackendConnection`, HTTPS `Vault:Address` с token и `Cloudflare:Enabled=true`. Worker image содержит pinned Terraform 1.13.5 и использует изолированный PostgreSQL backend workspace для каждого deployment. Npgsql connection преобразуется в PostgreSQL DSN для Terraform, а пароль передаётся процессу только через `PGPASSWORD`. Vault tokens и backend credentials передаются только через deployment secrets и не сохраняются в репозитории. Cloudflare API использует frozen `vault://...#...` credential reference из job; требуются активная авторизованная зона, Zone Read, DNS Edit и чтение/изменение SSL settings. Зона также должна быть выдана owning internal user через `Access:DnsZones`.
+
+Cloudflare настраивается через `Cloudflare:BaseAddress`, `RequestTimeoutSeconds`, `PropagationTimeoutSeconds`, `PollIntervalMilliseconds` и `ProbeTimeoutSeconds`. Для migration поддерживаются TLS modes `full_strict` (Cloudflare `strict`), `full` и `flexible`; записи всегда proxied. Режим `off` отклоняется, поскольку успех требует public HTTPS verification. TTL `1` означает automatic TTL в Cloudflare; остальные значения должны поддерживаться тарифом зоны.
+
+До external write Worker сохраняет prior и desired provider snapshots в `TrafficRouteStates` и отмечает cutover как uncertain. Перед mutation заново читаются и сравниваются zone, TLS setting и record. Внешние изменения, denied access и неоднозначный timeout останавливают выполнение; HTTP mutation никогда не повторяется вслепую. После записи observed snapshot сохраняется отдельно. Timeout или crash требуют reconciliation, а не предположения об успехе или неудаче. Owner-authorized `POST /api/v1/deployments/{id}/traffic-guard/reconcile` требует verified evidence и сохраняет audit сведения о снятии guard.
+
+Public verification ограничена по времени и требует одновременно desired provider record и точную application/revision identity из HTTPS health response. HTTP 200 от старого или чужого приложения успехом не является. Runtime activation и `Succeeded` выполняются только после этой проверки; source infrastructure не удаляется. Provider adapter tests используют только fakes. Реальный cloud cutover и provider smoke test не выполнялись.
+
 ## Docker Compose
 
 Compose собирает образы API, Worker и Notifications, один раз применяет миграции и запускает PostgreSQL, RabbitMQ, Keycloak, Jaeger, Prometheus, Elasticsearch, Kibana и Fluent Bit.
@@ -61,7 +71,8 @@ kubectl create secret generic cloudswitch-secrets -n cloudswitch \
   --from-literal=admin-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch;Password=cloudswitch-dev' \
   --from-literal=api-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch_api_login;Password=cloudswitch-api-dev' \
   --from-literal=worker-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch_worker_login;Password=cloudswitch-worker-dev' \
-  --from-literal=notifications-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch_notifications_login;Password=cloudswitch-notifications-dev'
+  --from-literal=notifications-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch_notifications_login;Password=cloudswitch-notifications-dev' \
+  --from-literal=terraform-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch_terraform_login;Password=cloudswitch-terraform-dev'
 kubectl apply -f docker/k8s/cloudswitch.yaml
 kubectl wait --for=condition=Available deployment/api deployment/worker deployment/notifications -n cloudswitch --timeout=300s
 ```

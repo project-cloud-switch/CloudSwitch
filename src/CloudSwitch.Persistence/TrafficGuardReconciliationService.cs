@@ -7,6 +7,7 @@ public interface ITrafficGuardReconciliationService
 {
     Task<TrafficGuard> ReconcileAndClearGuardAsync(
         Guid deploymentId,
+        Guid userId,
         string clearedBy,
         string evidence,
         CancellationToken ct = default);
@@ -20,12 +21,15 @@ public sealed class TrafficGuardReconciliationService(CloudSwitchDbContext db) :
 {
     public async Task<TrafficGuard> ReconcileAndClearGuardAsync(
         Guid deploymentId,
+        Guid userId,
         string clearedBy,
         string evidence,
         CancellationToken ct = default)
     {
-        if (deploymentId == Guid.Empty)
-            throw new ArgumentException("DeploymentId must be a valid UUID.", nameof(deploymentId));
+        if (deploymentId == Guid.Empty || userId == Guid.Empty)
+            throw new ArgumentException("Deployment and owner identities are required.", nameof(userId));
+        if (!await db.Deployments.AnyAsync(item => item.Id == deploymentId && item.UserId == userId, ct))
+            throw new OperationRejectedException(RejectionKind.NotFound, "guard_not_found", "No active or uncertain traffic guard exists for this deployment.");
         if (string.IsNullOrWhiteSpace(clearedBy))
             throw new ArgumentException("Authorized operator identity is required.", nameof(clearedBy));
         if (string.IsNullOrWhiteSpace(evidence) || evidence.Trim().Length < 10)

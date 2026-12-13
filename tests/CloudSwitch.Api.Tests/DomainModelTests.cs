@@ -162,6 +162,8 @@ public sealed class DomainModelTests
         Assert.Empty(definition.Application.SecretReferences);
         Assert.Null(definition.Traffic.ZoneReference);
         Assert.Null(definition.Traffic.CredentialReference);
+        Assert.Equal(60, definition.Traffic.TtlSeconds);
+        Assert.Equal("full_strict", definition.Traffic.TlsMode);
         Assert.Null(Domain.User.Register("https://identity.example.test", "opaque-subject", null, DateTimeOffset.UtcNow).Username);
     }
 

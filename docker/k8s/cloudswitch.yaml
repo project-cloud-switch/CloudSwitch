@@ -302,6 +302,11 @@ spec:
               value: http://rabbitmq:15672
             - name: Worker__Simulation
               value: "true"
+            - name: Terraform__BackendConnection
+              valueFrom:
+                secretKeyRef:
+                  name: cloudswitch-secrets
+                  key: terraform-postgres-connection
             - name: OpenTelemetry__Endpoint
               value: http://jaeger:4317
           readinessProbe:

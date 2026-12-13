@@ -43,6 +43,7 @@ public static class InfrastructureExtensions
             .ValidateOnStart();
         services.AddSingleton<ApprovedModules>();
         services.AddScoped<JobSubmissionService>();
+        services.AddScoped<ITrafficGuardReconciliationService, TrafficGuardReconciliationService>();
 
         services.AddHealthChecks()
             .AddCheck<PostgresHealthCheck>("postgres", tags: ["ready"], timeout: TimeSpan.FromSeconds(5));

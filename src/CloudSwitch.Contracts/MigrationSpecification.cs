@@ -19,6 +19,8 @@ public sealed record TrafficConfiguration
     public required string RecordName { get; init; }
     public string? ZoneReference { get; init; }
     public string? CredentialReference { get; init; }
+    public int TtlSeconds { get; init; } = 60;
+    public string TlsMode { get; init; } = "full_strict";
 }
 
 public sealed record TargetConfigurationSnapshot
