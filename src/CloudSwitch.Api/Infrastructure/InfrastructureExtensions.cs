@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using MassTransit;
 using CloudSwitch.Persistence;
+using CloudSwitch.Persistence.Diagnostics;
 using CloudSwitch.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -33,6 +34,7 @@ public static class InfrastructureExtensions
         services.AddScoped<UnitOfWork>();
         services.AddSingleton<DatabaseReadiness>();
         services.AddSingleton<CloudSwitch.Persistence.Diagnostics.CloudSwitchMetrics>();
+        services.AddCloudSwitchTelemetry(configuration, "CloudSwitch.Api");
         services.AddOptions<HealthObservationOptions>().Bind(configuration.GetSection("Health")).ValidateDataAnnotations().ValidateOnStart();
         services.AddOptions<ModuleCatalogOptions>().Bind(configuration.GetSection("Terraform"))
             .Validate(options => HasValidAnnotations(options) && options.Modules.All(HasValidAnnotations)

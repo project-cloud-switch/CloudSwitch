@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using CloudSwitch.Contracts;
 using CloudSwitch.Contracts.Events;
 using CloudSwitch.Persistence;
@@ -16,13 +17,19 @@ public sealed class MigrationOrchestrator(
     IJobLeaseStore store,
     IOptions<WorkerOptions> options,
     ILogger<MigrationOrchestrator> logger,
-    IOptions<AccessOptions>? access = null) : IMigrationOrchestrator
+    IOptions<AccessOptions>? access = null,
+    CloudSwitchMetrics? metrics = null) : IMigrationOrchestrator
 {
     private readonly string workerId = $"{Environment.MachineName}:{Guid.NewGuid():N}";
 
     public async Task<MigrationOutcome> ExecuteMigrationAsync(DeploymentRequested request, CancellationToken cancellationToken = default)
     {
+        using var activity = CloudSwitchTelemetry.ActivitySource.StartActivity("Worker.Migration");
+        activity?.SetTag("cloudswitch.job_id", request.JobId);
+        activity?.SetTag("cloudswitch.deployment_id", request.DeploymentId);
+        activity?.SetTag("cloudswitch.correlation_id", request.CorrelationId);
         var settings = options.Value;
+        var started = Stopwatch.GetTimestamp();
         var duration = TimeSpan.FromSeconds(settings.LeaseSeconds);
         var lease = await store.TryAcquireAsync(request, workerId, duration, settings.MaxAttempts, cancellationToken);
         if (lease is null)
@@ -41,10 +48,12 @@ public sealed class MigrationOrchestrator(
         var endpoint = lease.TargetEndpoint;
         var sequence = lease.Sequence;
         var fingerprint = lease.StateFingerprint;
+        var jobStatus = JobStatus.Pending;
 
         async Task RecordAsync(JobStatus status, string? code = null, string? message = null,
             CancellationToken persistenceToken = default)
         {
+            jobStatus = status;
             JobStatusChanged? progress;
             try
             {
@@ -215,6 +224,7 @@ public sealed class MigrationOrchestrator(
                 {
                     // SAFE RESUME: Perform traffic cutover mutation
                     cutover = CutoverOutcome.Uncertain;
+                    metrics?.ObserveUncertainCutover();
                     await RecordAsync(JobStatus.Running);
 
                     var switched = await routing.CutoverAsync(
@@ -291,6 +301,9 @@ public sealed class MigrationOrchestrator(
         {
             await stopHeartbeat.CancelAsync();
             await heartbeat;
+            metrics?.ObserveJobExecution(jobStatus.ToString(), phase.ToString(), Stopwatch.GetElapsedTime(started));
+            activity?.SetTag("cloudswitch.job_status", jobStatus.ToString());
+            activity?.SetTag("cloudswitch.phase", phase.ToString());
         }
     }
 

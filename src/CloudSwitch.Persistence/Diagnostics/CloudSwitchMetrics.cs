@@ -8,10 +8,21 @@ namespace CloudSwitch.Persistence.Diagnostics;
 public sealed class CloudSwitchMetrics : IDisposable
 {
     private const string RequestDurationName = "cloudswitch_http_request_duration_milliseconds";
+    private const string JobDurationName = "cloudswitch_job_duration_milliseconds";
+    private const string OutboxLagName = "cloudswitch_outbox_lag_milliseconds";
+    private static readonly HashSet<string> DurationNames = new(StringComparer.Ordinal)
+    {
+        RequestDurationName, JobDurationName, OutboxLagName
+    };
     private readonly Meter meter = new("CloudSwitch");
     private readonly Counter<long> requests;
     private readonly Counter<long> requestErrors;
     private readonly Histogram<double> requestDuration;
+    private readonly Histogram<double> jobDuration;
+    private readonly Histogram<double> outboxLag;
+    private readonly Counter<long> recoveryAttempts;
+    private readonly Counter<long> probeFailures;
+    private readonly Counter<long> uncertainCutovers;
     private readonly MeterListener listener;
     private readonly Dictionary<string, Dictionary<string, MutableSample>> samples = new(StringComparer.Ordinal);
     private readonly object sync = new();
@@ -21,6 +32,11 @@ public sealed class CloudSwitchMetrics : IDisposable
         requests = meter.CreateCounter<long>("cloudswitch_http_requests_total");
         requestErrors = meter.CreateCounter<long>("cloudswitch_http_errors_total");
         requestDuration = meter.CreateHistogram<double>(RequestDurationName);
+        jobDuration = meter.CreateHistogram<double>(JobDurationName);
+        outboxLag = meter.CreateHistogram<double>(OutboxLagName);
+        recoveryAttempts = meter.CreateCounter<long>("cloudswitch_recovery_attempts_total");
+        probeFailures = meter.CreateCounter<long>("cloudswitch_probe_failures_total");
+        uncertainCutovers = meter.CreateCounter<long>("cloudswitch_uncertain_cutovers_total");
         listener = new MeterListener
         {
             InstrumentPublished = (instrument, current) =>
@@ -42,6 +58,30 @@ public sealed class CloudSwitchMetrics : IDisposable
         if (statusCode >= 400)
             requestErrors.Add(1, tags);
     }
+
+    public void ObserveJobExecution(string status, string phase, TimeSpan duration)
+    {
+        var tags = new TagList { { "status", status }, { "phase", phase } };
+        jobDuration.Record(duration.TotalMilliseconds, tags);
+    }
+
+    public void ObserveRecoveryAttempt()
+        => recoveryAttempts.Add(1);
+
+    public void ObserveProbeFailure(string category)
+        => probeFailures.Add(1, new TagList { { "category", category } });
+
+    public void ObserveUncertainCutover()
+        => uncertainCutovers.Add(1);
+
+    public void ObserveOutboxLag(TimeSpan lag)
+        => outboxLag.Record(Math.Max(0, lag.TotalMilliseconds));
+
+    public void SetTasksPending(long count)
+        => SetGauge("cloudswitch_tasks_pending_total", count, []);
+
+    public void SetQueueLength(string queue, long count)
+        => SetGauge("cloudswitch_queue_messages", count, [new KeyValuePair<string, object?>("queue", queue)]);
 
     public string ExportPrometheus()
     {
@@ -69,6 +109,23 @@ public sealed class CloudSwitchMetrics : IDisposable
         return output.ToString();
     }
 
+    private void SetGauge(string name, double value, KeyValuePair<string, object?>[] tags)
+    {
+        var (key, labels) = Labels(tags);
+        lock (sync)
+        {
+            if (!samples.TryGetValue(name, out var values))
+            {
+                values = new Dictionary<string, MutableSample>(StringComparer.Ordinal);
+                samples.Add(name, values);
+            }
+            if (values.TryGetValue(key, out var sample))
+                sample.Value = value;
+            else
+                values.Add(key, new MutableSample(labels, value));
+        }
+    }
+
     private void Record(Instrument instrument, long measurement,
         ReadOnlySpan<KeyValuePair<string, object?>> tags, object? state)
         => Add(instrument.Name, measurement, tags);
@@ -76,7 +133,7 @@ public sealed class CloudSwitchMetrics : IDisposable
     private void Record(Instrument instrument, double measurement,
         ReadOnlySpan<KeyValuePair<string, object?>> tags, object? state)
     {
-        if (instrument.Name == RequestDurationName)
+        if (DurationNames.Contains(instrument.Name))
         {
             Add(RequestDurationName + "_sum", measurement, tags);
             Add(RequestDurationName + "_count", 1, tags);

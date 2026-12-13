@@ -30,10 +30,12 @@ public static class DependencyInjection
         services.AddScoped<UserRepository>();
         services.AddSingleton<DatabaseReadiness>();
         services.AddSingleton<CloudSwitchMetrics>();
+        services.AddCloudSwitchTelemetry(configuration, "CloudSwitch.Notifications");
         services.AddScoped<ISubscriptionAuthorizer, SubscriptionAuthorizer>();
         services.AddScoped<INotificationDeliveryService, NotificationDeliveryService>();
         services.AddSingleton<INotificationSender, SignalRNotificationSender>();
         services.AddHostedService<NotificationReplayService>();
+        services.AddHostedService<MetricsService>();
         services.AddOptions<RabbitMqOptions>().Bind(configuration.GetSection(RabbitMqOptions.SectionName))
             .ValidateDataAnnotations().ValidateOnStart();
         services.AddSignalR();

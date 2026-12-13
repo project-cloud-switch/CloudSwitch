@@ -12,7 +12,7 @@ using CloudSwitch.Persistence.Diagnostics;
 
 var migrateOnly = args.Contains("--migrate");
 var builder = WebApplication.CreateBuilder(args.Where(arg => arg != "--migrate").ToArray());
-builder.Logging.AddSafeConsole();
+builder.Logging.AddSafeSerilog(builder.Configuration);
 builder.Services.AddProblemDetails(options =>
     options.CustomizeProblemDetails = context =>
         context.ProblemDetails.Extensions["traceId"] = context.HttpContext.TraceIdentifier);

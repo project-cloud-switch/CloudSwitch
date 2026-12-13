@@ -1,4 +1,5 @@
 using CloudSwitch.Persistence;
+using CloudSwitch.Persistence.Diagnostics;
 using CloudSwitch.Persistence.Repositories;
 using CloudSwitch.Worker.Consumers;
 using CloudSwitch.Worker.Doctor;
@@ -42,6 +43,11 @@ public static class DependencyInjection
         services.AddSingleton<IValidateOptions<AccessOptions>, AccessOptionsValidator>();
         services.AddOptions<SourceOptions>().Bind(configuration.GetSection("Sources")).ValidateOnStart();
         services.AddDbContext<CloudSwitchDbContext>(options => options.UseNpgsql(connection));
+        services.AddSingleton(NpgsqlDataSource.Create(connection));
+        services.AddSingleton<DatabaseReadiness>();
+        services.AddSingleton<CloudSwitch.Persistence.Diagnostics.CloudSwitchMetrics>();
+        services.AddCloudSwitchTelemetry(configuration, "CloudSwitch.Worker");
+        services.AddHealthChecks().AddCheck<PostgresHealthCheck>("postgres", tags: ["ready"]);
 
         // Shared persistence services for Doctor and TrafficGuard reconciliation
         services.AddScoped<DeploymentRepository>();
@@ -79,10 +85,11 @@ public static class DependencyInjection
         services.AddSingleton<IMigrationOrchestrator, MigrationOrchestrator>();
         services.AddHostedService<DoctorMonitoringService>();
         services.AddHostedService<JobRecoveryService>();
+        services.AddHostedService<MetricsService>();
 
         services.Configure<MassTransitHostOptions>(options =>
         {
-            options.WaitUntilStarted = true;
+            options.WaitUntilStarted = configuration.GetValue("RabbitMq:WaitUntilStarted", true);
             options.StartTimeout = TimeSpan.FromSeconds(30);
             options.StopTimeout = TimeSpan.FromSeconds(10);
         });
@@ -90,6 +97,7 @@ public static class DependencyInjection
         services.AddMassTransit(bus =>
         {
             bus.AddConsumer<DeploymentRequestedConsumer>();
+            bus.ConfigureHealthCheckOptions(options => options.Tags.Add("ready"));
             bus.AddEntityFrameworkOutbox<CloudSwitchDbContext>(outbox =>
             {
                 outbox.UsePostgres();

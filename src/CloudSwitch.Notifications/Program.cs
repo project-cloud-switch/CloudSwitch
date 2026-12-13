@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Logging.AddSafeConsole();
+builder.Logging.AddSafeSerilog(builder.Configuration);
 builder.Services.AddProblemDetails();
 builder.Services.AddCloudSwitchNotifications(builder.Configuration, builder.Environment);
 

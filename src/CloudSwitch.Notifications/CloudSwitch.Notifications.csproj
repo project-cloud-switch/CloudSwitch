@@ -9,7 +9,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.0" />
     <PackageReference Include="MassTransit.RabbitMQ" Version="8.5.8" />
-    <PackageReference Include="Npgsql" Version="10.0.0" />
+    <PackageReference Include="Npgsql" Version="10.0.4" />
     <ProjectReference Include="../CloudSwitch.Contracts/CloudSwitch.Contracts.csproj" />
     <ProjectReference Include="../CloudSwitch.Persistence/CloudSwitch.Persistence.csproj" />
   </ItemGroup>

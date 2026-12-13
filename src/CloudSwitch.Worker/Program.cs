@@ -1,12 +1,25 @@
-using CloudSwitch.Worker;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using CloudSwitch.Persistence.Diagnostics;
+using CloudSwitch.Worker;
+using CloudSwitch.Worker.Infrastructure;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
-var builder = Host.CreateApplicationBuilder(args);
-builder.Logging.AddSafeConsole();
+var builder = WebApplication.CreateBuilder(args);
+builder.Logging.AddSafeSerilog(builder.Configuration);
 builder.Services.AddCloudSwitchWorker(builder.Configuration, builder.Environment);
-using var host = builder.Build();
-var logger = host.Services.GetRequiredService<ILogger<Program>>();
+var app = builder.Build();
+app.UseMiddleware<HttpMetricsMiddleware>();
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false })
+    .AllowAnonymous();
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+    ResultStatusCodes = { [HealthStatus.Degraded] = StatusCodes.Status503ServiceUnavailable }
+}).AllowAnonymous();
+app.MapGet("/metrics", (CloudSwitchMetrics metrics) =>
+    Results.Text(metrics.ExportPrometheus(), "text/plain; version=0.0.4")).AllowAnonymous();
+var logger = app.Services.GetRequiredService<ILogger<Program>>();
 logger.LogInformation("CloudSwitch Worker simulation is using PostgreSQL and RabbitMQ.");
-await host.RunAsync();
+await app.RunAsync();
+
+internal partial class Program;
