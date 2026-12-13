@@ -12,27 +12,32 @@ spec.loader.exec_module(guard)
 
 
 class IntegrationResultsTests(unittest.TestCase):
-    def report(self):
+    def report(self, suites=None):
+        suites = suites or guard.REQUIRED_SUITES
         root = ET.Element("TestRun", xmlns=guard.NS["t"])
         results = ET.SubElement(root, "Results")
         definitions = ET.SubElement(root, "TestDefinitions")
-        for suite in sorted(guard.REQUIRED_SUITES):
+        for suite in sorted(suites):
             ET.SubElement(results, "UnitTestResult", testId=suite, testName=suite, outcome="Passed")
             test = ET.SubElement(definitions, "UnitTest", id=suite)
             ET.SubElement(test, "TestMethod", className=suite)
         summary = ET.SubElement(root, "ResultSummary")
-        count = str(len(guard.REQUIRED_SUITES))
+        count = str(len(suites))
         ET.SubElement(summary, "Counters", total=count, executed=count, passed=count)
         return root
 
-    def verify(self, root):
+    def verify(self, root, suites=None):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "integration.trx"
             ET.ElementTree(root).write(path)
-            return guard.verify(path)
+            return guard.verify(path, suites or guard.REQUIRED_SUITES)
 
     def test_accepts_complete_passing_run(self):
         self.assertEqual(len(guard.REQUIRED_SUITES), self.verify(self.report()))
+
+    def test_accepts_notification_suites_when_required(self):
+        suites = guard.NOTIFICATION_REQUIRED_SUITES
+        self.assertEqual(len(suites), self.verify(self.report(suites), suites))
 
     def test_rejects_skips_failures_and_unknown_outcomes(self):
         for outcome in ("NotExecuted", "Failed", "Aborted", ""):

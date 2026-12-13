@@ -12,7 +12,18 @@
 - `GET /api/v1/account` — сопоставление аккаунта по JWT.
 - `/hubs/updates` — авторизованные SignalR-подписки.
 
-Durable consumers RabbitMQ, дедупликация, доставка браузеру и resync после reconnect реализуются следующими этапами и здесь не заявляются.
+Durable consumers используют независимые очереди `cloudswitch-notifications-job-status-changed` и `cloudswitch-notifications-deployment-health-changed`. Health events доставляются и без миграционного задания.
+
+## Доставка и reconnect
+
+Получение и JSON payload фиксируются до отправки SignalR. Event IDs уникальны, cursors для каждого job/deployment продвигаются строго по sequence. Out-of-order события ждут пропущенную sequence, дубликаты и stale-события пропускаются. Pending events воспроизводятся после restart consumer.
+
+Crash window определено явно: между commit получения и commit cursor повторная отправка SignalR возможна. Доставка браузеру at-least-once, не exactly-once. После reconnect нужно выполнить resync из authoritative reads и дедуплицировать по event ID:
+
+- `GET /api/v1/resync/jobs/{jobId}?afterSequence=0` возвращает события задания владельца после cursor.
+- `GET /api/v1/resync/deployments/{deploymentId}` возвращает текущее здоровье и историю инцидентов владельца.
+
+Job updates содержат phase, attempt, correlation, cutover outcome и безопасные ошибки. Health updates содержат provider, incident, sequence, correlation и безопасный reason code.
 
 ## Настройка и запуск
 
@@ -54,4 +65,4 @@ dotnet run --project src/CloudSwitch.Notifications
 dotnet test tests/CloudSwitch.Notifications.Tests
 ```
 
-Проверяются валидные/невалидные JWT, два пользователя, чужие resource IDs, reconnect и browser token только для hub. Проверки RabbitMQ consumption и durable ordering добавляются вместе с consumers.
+Проверяются валидные/невалидные JWT, два пользователя, чужие resource IDs, reconnect, browser token только для hub, durable ordering, duplicate/out-of-order, crash replay между send/cursor, NotifyOnly, authoritative resync и реальное RabbitMQ consumption с restart.

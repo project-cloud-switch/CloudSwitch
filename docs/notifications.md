@@ -12,7 +12,18 @@ Implemented routes:
 - `GET /api/v1/account` — authenticated internal account mapping.
 - `/hubs/updates` — authenticated SignalR subscriptions.
 
-Durable RabbitMQ consumers, event deduplication, browser event delivery and reconnect resynchronization are subsequent stages and are not claimed here.
+Durable RabbitMQ consumers use independent `cloudswitch-notifications-job-status-changed` and `cloudswitch-notifications-deployment-health-changed` queues. Health events are delivered even without a migration job.
+
+## Delivery and reconnect semantics
+
+A notification receipt and its JSON payload are committed before SignalR send. Delivery IDs are unique, and per-job/per-deployment cursors advance only in sequence order. Out-of-order events wait for missing sequence values; duplicates and stale events are skipped. Pending events are replayed after consumer restart.
+
+The crash window is explicit: after receipt is committed and before the cursor is committed, a crash can cause a repeat SignalR send. Browser delivery is at-least-once, not exactly-once. After reconnect, resynchronize from authoritative reads and deduplicate by event ID:
+
+- `GET /api/v1/resync/jobs/{jobId}?afterSequence=0` returns owned job events after the cursor.
+- `GET /api/v1/resync/deployments/{deploymentId}` returns current owned health and incident history.
+
+Job updates include phase, attempt, correlation, cutover outcome and safe error fields. Health updates include provider, incident, sequence, correlation and safe reason code.
 
 ## Configuration and startup
 
@@ -54,4 +65,4 @@ Unauthorized IDs and reconnects are rejected server-side. No event delivery is p
 dotnet test tests/CloudSwitch.Notifications.Tests
 ```
 
-Current tests cover valid/invalid JWTs, two users, foreign resource IDs, reconnect and hub-only browser token handling. RabbitMQ consumption and durable ordering tests are added with the consumer stage.
+Current tests cover valid/invalid JWTs, two users, foreign resource IDs, reconnect, hub-only browser token handling, durable ordering, duplicate/out-of-order messages, send/cursor crash replay, NotifyOnly events, authoritative resync and real RabbitMQ consumption with restart.

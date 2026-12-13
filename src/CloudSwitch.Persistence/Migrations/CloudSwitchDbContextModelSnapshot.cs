@@ -296,6 +296,78 @@ namespace CloudSwitch.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("CloudSwitch.Persistence.Domain.NotificationCursor", b =>
+                {
+                    b.Property<string>("Kind")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid>("AggregateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("LastSequence")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Kind", "AggregateId");
+
+                    b.ToTable("NotificationCursors");
+                });
+
+            modelBuilder.Entity("CloudSwitch.Persistence.Domain.NotificationDelivery", b =>
+                {
+                    b.Property<Guid>("EventId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AggregateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("DeploymentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("ReceivedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Sequence")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("EventId");
+
+                    b.HasIndex("Kind", "AggregateId", "Sequence")
+                        .IsUnique();
+
+                    b.HasIndex("Kind", "AggregateId", "State", "Sequence");
+
+                    b.ToTable("NotificationDeliveries");
+                });
+
             modelBuilder.Entity("CloudSwitch.Persistence.Domain.TargetConfiguration", b =>
                 {
                     b.Property<Guid>("Id")
@@ -355,15 +427,15 @@ namespace CloudSwitch.Persistence.Migrations
                         .HasMaxLength(2048)
                         .HasColumnType("character varying(2048)");
 
-                    b.Property<string>("NormalizedRecord")
-                        .IsRequired()
-                        .HasMaxLength(256)
-                        .HasColumnType("character varying(256)");
-
                     b.Property<string>("NormalizedEntrypoint")
                         .IsRequired()
                         .HasMaxLength(642)
                         .HasColumnType("character varying(642)");
+
+                    b.Property<string>("NormalizedRecord")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
 
                     b.Property<string>("Provider")
                         .IsRequired()

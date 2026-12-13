@@ -40,7 +40,12 @@ dotnet test tests/CloudSwitch.Api.Tests --configuration Release --no-build \
   --filter 'Category=ExternalIntegration' \
   --logger 'trx;LogFileName=integration.trx' --results-directory TestResults/integration \
   --blame-hang-timeout 3m
+dotnet test tests/CloudSwitch.Notifications.Tests --configuration Release --no-build \
+  --filter 'Category=ExternalIntegration' \
+  --logger 'trx;LogFileName=notifications.trx' --results-directory TestResults/integration \
+  --blame-hang-timeout 3m
 python3 scripts/verify_integration_results.py TestResults/integration/integration.trx
+python3 scripts/verify_integration_results.py TestResults/integration/notifications.trx --notifications
 unset CLOUDSWITCH_TEST_POSTGRES CLOUDSWITCH_TEST_RABBITMQ CLOUDSWITCH_TEST_RABBITMQ_MANAGEMENT
 docker compose stop postgres rabbitmq
 ```

@@ -24,6 +24,8 @@ public sealed class CloudSwitchDbContext(DbContextOptions<CloudSwitchDbContext> 
     public DbSet<Incident> Incidents => Set<Incident>();
     public DbSet<HealthObservation> Health => Set<HealthObservation>();
     public DbSet<TrafficGuard> TrafficGuards => Set<TrafficGuard>();
+    public DbSet<NotificationDelivery> NotificationDeliveries => Set<NotificationDelivery>();
+    public DbSet<NotificationCursor> NotificationCursors => Set<NotificationCursor>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -129,6 +131,19 @@ public sealed class CloudSwitchDbContext(DbContextOptions<CloudSwitchDbContext> 
         {
             table.HasCheckConstraint("CK_TrafficGuards_State", "\"State\" IN ('Active', 'Uncertain', 'Cleared')");
         });
+
+        var deliveries = model.Entity<NotificationDelivery>();
+        deliveries.HasKey(x => x.EventId);
+        deliveries.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16);
+        deliveries.Property(x => x.State).HasConversion<string>().HasMaxLength(16);
+        deliveries.Property(x => x.Payload).HasColumnType("text");
+        deliveries.HasIndex(x => new { x.Kind, x.AggregateId, x.Sequence }).IsUnique();
+        deliveries.HasIndex(x => new { x.Kind, x.AggregateId, x.State, x.Sequence });
+
+        var cursors = model.Entity<NotificationCursor>();
+        cursors.HasKey(x => new { x.Kind, x.AggregateId });
+        cursors.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16);
+        cursors.Property(x => x.LastSequence).IsConcurrencyToken();
 
         model.AddInboxStateEntity();
         model.AddOutboxMessageEntity();

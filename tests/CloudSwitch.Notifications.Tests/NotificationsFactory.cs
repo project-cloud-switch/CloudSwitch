@@ -31,6 +31,12 @@ public sealed class NotificationsFactory : WebApplicationFactory<Program>
         builder.UseSetting("Authentication:Authority", Issuer);
         builder.UseSetting("Authentication:RequireHttpsMetadata", "true");
         builder.UseSetting("Logging:LogLevel:Default", "Critical");
+        builder.UseSetting("RabbitMq:Host", "localhost");
+        builder.UseSetting("RabbitMq:Port", "65530");
+        builder.UseSetting("RabbitMq:Username", "unused");
+        builder.UseSetting("RabbitMq:Password", "unused");
+        builder.UseSetting("RabbitMq:VirtualHost", "/");
+        builder.UseSetting("RabbitMq:WaitUntilStarted", "false");
         builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
             new Dictionary<string, string?>
             {

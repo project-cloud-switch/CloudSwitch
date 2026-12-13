@@ -17,4 +17,7 @@
     </PackageReference>
     <ProjectReference Include="../../src/CloudSwitch.Notifications/CloudSwitch.Notifications.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="../../src/CloudSwitch.Persistence/DatabasePermissions.sql" Link="permissions.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

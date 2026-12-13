@@ -124,9 +124,17 @@ jobs:
           --filter 'Category=ExternalIntegration'
           --logger 'trx;LogFileName=integration.trx' --results-directory TestResults/integration
           --blame-hang-timeout 3m
+      - name: Test Notifications with PostgreSQL and RabbitMQ
+        run: >-
+          dotnet test tests/CloudSwitch.Notifications.Tests --configuration Release --no-build
+          --filter 'Category=ExternalIntegration'
+          --logger 'trx;LogFileName=notifications.trx' --results-directory TestResults/integration
+          --blame-hang-timeout 3m
       - name: Require integration tests to pass without skips
         if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
-        run: python3 scripts/verify_integration_results.py TestResults/integration/integration.trx
+        run: >-
+          python3 scripts/verify_integration_results.py TestResults/integration/integration.trx
+          && python3 scripts/verify_integration_results.py TestResults/integration/notifications.trx --notifications
       - name: Collect service logs on failure
         if: failure()
         run: |
