@@ -472,7 +472,9 @@ public sealed class PersistenceTests(DatabaseFixture fixture)
         {
             ("cloudswitch_api", "UPDATE \"Jobs\" SET \"Status\" = 'Running' WHERE false"),
             ("cloudswitch_worker", "UPDATE \"Deployments\" SET \"Name\" = 'changed' WHERE false"),
-            ("cloudswitch_worker", "UPDATE \"Jobs\" SET \"Request\" = '{}'::jsonb WHERE false")
+            ("cloudswitch_worker", "UPDATE \"Jobs\" SET \"Request\" = '{}'::jsonb WHERE false"),
+            ("cloudswitch_notifications", "UPDATE \"Deployments\" SET \"Name\" = 'changed' WHERE false"),
+            ("cloudswitch_notifications", "UPDATE \"Jobs\" SET \"Status\" = 'Running' WHERE false")
         })
         {
             await using var connection = new NpgsqlConnection(fixture.ConnectionString);
