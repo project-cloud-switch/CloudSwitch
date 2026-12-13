@@ -65,6 +65,7 @@ Default tests use locally signed tokens and in-memory messaging. Optional Postgr
 - [API setup and authentication](docs/api.md)
 - [API v1 implementation decisions](docs/decisions/api-v1.md)
 - [Notifications startup and subscriptions](docs/notifications.md)
+- [Telemetry and container deployment](docs/telemetry.md)
 
 ## License
 

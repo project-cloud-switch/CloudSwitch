@@ -148,3 +148,22 @@ jobs:
           name: integration-results
           path: TestResults/integration
           retention-days: 7
+
+  containers:
+    name: Containers and Kubernetes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate Compose
+        run: docker compose config -q
+      - name: Build API image
+        run: docker build -f src/CloudSwitch.Api/Dockerfile .
+      - name: Build Worker image
+        run: docker build -f src/CloudSwitch.Worker/Dockerfile .
+      - name: Build Notifications image
+        run: docker build -f src/CloudSwitch.Notifications/Dockerfile .
+      - name: Validate Kubernetes manifest
+        run: python3 scripts/verify_kubernetes.py docker/k8s/cloudswitch.yaml

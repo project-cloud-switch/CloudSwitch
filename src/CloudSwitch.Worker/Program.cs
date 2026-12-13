@@ -1,8 +1,11 @@
 using CloudSwitch.Persistence.Diagnostics;
+using System.Runtime.CompilerServices;
 using CloudSwitch.Worker;
 using CloudSwitch.Worker.Infrastructure;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+
+[assembly: InternalsVisibleTo("CloudSwitch.Worker.Tests")]
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.AddSafeSerilog(builder.Configuration);

@@ -6,6 +6,7 @@
 | --- | --- |
 | `Unit and contracts` | Tests with `Category!=ExternalIntegration`: contracts, serialization, in-memory messaging, Worker logic, JWT validation and API host behavior; no external services. |
 | `PostgreSQL and RabbitMQ` | Tests with `Category=ExternalIntegration`: migrations, service role permissions, ownership, submission races, transactional outboxes, Worker fencing/recovery and real RabbitMQ delivery. Also checks for pending EF model changes. |
+| `Containers and Kubernetes` | Compose validation, API/Worker/Notifications image builds and client-side Kubernetes manifest validation. |
 
 The integration job supplies all three `CLOUDSWITCH_TEST_*` variables to healthy PostgreSQL 17 and RabbitMQ 4 management service containers, then waits for the RabbitMQ management API before testing. These use disposable development credentials and need no Keycloak or cloud credentials. The tests sign their own JWTs. The database user must be able to create/drop databases and create/grant roles; the broker user needs management access to create/delete virtual hosts and grant permissions.
 

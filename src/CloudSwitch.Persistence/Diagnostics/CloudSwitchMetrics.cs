@@ -135,8 +135,8 @@ public sealed class CloudSwitchMetrics : IDisposable
     {
         if (DurationNames.Contains(instrument.Name))
         {
-            Add(RequestDurationName + "_sum", measurement, tags);
-            Add(RequestDurationName + "_count", 1, tags);
+            Add(instrument.Name + "_sum", measurement, tags);
+            Add(instrument.Name + "_count", 1, tags);
         }
         else
         {

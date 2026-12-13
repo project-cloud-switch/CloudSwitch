@@ -28,6 +28,29 @@ public sealed class MetricsTests(ApiFactory factory) : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public void Metrics_export_includes_execution_queue_and_custom_metrics()
+    {
+        using var metrics = new CloudSwitchMetrics();
+        metrics.ObserveJobExecution("Succeeded", "Completed", TimeSpan.FromMilliseconds(25));
+        metrics.ObserveRecoveryAttempt();
+        metrics.ObserveProbeFailure("Timeout");
+        metrics.ObserveUncertainCutover();
+        metrics.ObserveOutboxLag(TimeSpan.FromMilliseconds(15));
+        metrics.SetTasksPending(3);
+        metrics.SetQueueLength("cloudswitch-worker-deployment-requested", 4);
+        var body = metrics.ExportPrometheus();
+
+        Assert.Contains("cloudswitch_job_duration_milliseconds_sum", body);
+        Assert.Contains("cloudswitch_recovery_attempts_total 1", body);
+        Assert.Contains("category=\"Timeout\"", body);
+        Assert.Contains("cloudswitch_uncertain_cutovers_total 1", body);
+        Assert.Contains("cloudswitch_outbox_lag_milliseconds_sum", body);
+        Assert.Contains("cloudswitch_tasks_pending_total 3", body);
+        Assert.Contains("queue=\"cloudswitch-worker-deployment-requested\"", body);
+        Assert.Contains("cloudswitch_queue_messages", body);
+    }
+
+    [Fact]
     public void Metrics_export_escapes_label_values_and_uses_route_templates()
     {
         using var metrics = new CloudSwitchMetrics();
