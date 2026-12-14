@@ -18,7 +18,7 @@ def call(url, body=None, method=None):
                 try:
                     message=json.loads(error.read()).get("message","")
                     # Only print known quota/validation errors from the provider, never request bodies.
-                    if "quota" in message.lower() or "limit" in message.lower() or "disk size" in message.lower():
+                    if method=="PATCH" or "quota" in message.lower() or "limit" in message.lower() or "disk size" in message.lower():
                         print("YC resource constraint:",message[:500],flush=True)
                 except Exception:
                     pass
@@ -78,6 +78,9 @@ if matches:
     vm=matches[0]
     if vm.get("labels",{}).get("cloudswitch")!="k3s":
         raise SystemExit("Existing instance is not tagged as this K3s deployment; refusing to replace it")
+    if vm.get("status") == "STOPPED" and os.getenv("RESIZE_DEMO") == "true":
+        wait(call(COMPUTE+"/instances/"+vm["id"]+":start", {}))
+        vm=call(COMPUTE+"/instances/"+vm["id"])
     if vm.get("status")!="RUNNING":
         raise SystemExit("K3s instance is not running; inspect it before changes")
     endpoint = COMPUTE + "/instances/" + vm["id"]
@@ -88,8 +91,18 @@ if matches:
         print("Resizing demo VM to 8 GiB", flush=True)
         wait(call(endpoint + ":stop", {}))
         try:
-            wait(call(endpoint, {"updateMask":"resources_spec", "resourcesSpec":{
-                "cores":"2", "coreFraction":"20", "memory":str(8 * 1024**3)}}, method="PATCH"))
+            for mask in ("resourcesSpec", "resourcesSpec.memory", "resources_spec.memory"):
+                print("Updating RAM using", mask, flush=True)
+                try:
+                    op = call(endpoint, {"updateMask":mask, "resourcesSpec":{
+                        "cores":"2", "coreFraction":"20", "memory":str(8 * 1024**3)}}, method="PATCH")
+                except SystemExit as error:
+                    if str(error) != "YC API HTTP 400":
+                        raise
+                    continue
+                wait(op)
+                if int(call(endpoint)["resources"]["memory"]) == 8 * 1024**3:
+                    break
         finally:
             wait(call(endpoint + ":start", {}))
         if int(call(endpoint)["resources"]["memory"]) != 8 * 1024**3:
