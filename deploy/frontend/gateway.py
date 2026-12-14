@@ -42,7 +42,7 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
         self.connection.settimeout(15)
 
-    def reply(self,status,body,content_type="application/json; charset=utf-8"):
+    def reply(self,status,body,content_type="application/json; charset=utf-8", *, kibana_csp=None):
         if not isinstance(body,bytes):
             body=json.dumps(body).encode()
         self.send_response(status)
@@ -50,7 +50,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Referrer-Policy","no-referrer")
-        if getattr(self, "monitoring", False):
+        if kibana_csp is not None:
+            # Kibana checks that untrusted inline scripts cannot execute.
+            self.send_header("Content-Security-Policy", kibana_csp)
+            self.send_header("X-Frame-Options", "DENY")
+        elif getattr(self, "monitoring", False):
             if status == 401:
                 self.send_header("WWW-Authenticate", 'Basic realm="CloudSwitch monitoring", charset="UTF-8"')
             self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'")
@@ -159,7 +163,11 @@ class Handler(BaseHTTPRequestHandler):
                 return True
             if len(data) > 16 * 1024 * 1024 or 300 <= result.status < 400:
                 raise ValueError()
-            self.reply(result.status, data, result.getheader("Content-Type", "application/octet-stream"))
+            policy = None
+            if kibana:
+                policy = result.getheader("Content-Security-Policy") or "script-src 'self'; frame-ancestors 'none'"
+            self.reply(result.status, data, result.getheader("Content-Type", "application/octet-stream"),
+                       kibana_csp=policy)
         except (ValueError, OSError, http.client.HTTPException):
             self.reply(502, {"error": "Monitoring upstream unavailable"})
         finally:
