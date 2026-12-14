@@ -40,7 +40,9 @@ SignalR long-polling connection, registers a deployment and target, submits a jo
 idempotency key and checks for a successful notification. Use the job ID and event correlation ID
 to follow the API submission, PostgreSQL outbox, RabbitMQ consumer, Worker checkpoints and
 notification fan-out. The SignalR payload carries a W3C trace parent. Search Jaeger by the printed
-trace ID to inspect the notification. Asynchronous outbox delivery can introduce separate traces.
+trace ID to inspect DeploymentRequested.Publish → Worker.Migration → PostgreSQL and the
+SignalR.notification span. The smoke test checks all three service names, the Worker database
+call and the application spans in a single trace, then reports its ID in the CI log.
 
 ## Operations
 

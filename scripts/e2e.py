@@ -65,18 +65,33 @@ try:
             print("SignalR", job, update["sequence"], update["status"], update.get("traceParent"), flush=True)
             if update["status"] == "Succeeded":
                 assert update.get("traceParent")
+                persisted = call(api + "/jobs/" + job)
+                assert persisted["status"] == "Succeeded", persisted["status"]
                 trace = update["traceParent"].split("-")[1]
                 for attempt in range(20):
                     time.sleep(2)
                     try:
                         with request.urlopen("http://127.0.0.1:16686/api/traces/" + trace, timeout=5) as response:
-                            spans = json.load(response)["data"][0]["spans"]
-                        if any(s["operationName"] == "SignalR.notification" for s in spans):
-                            print("Jaeger confirmed notification trace", trace)
+                            data = json.load(response)["data"][0]
+                        spans = data["spans"]
+                        operations = {s["operationName"] for s in spans}
+                        services = {p["serviceName"] for p in data["processes"].values()}
+                        db_services = {
+                            data["processes"][s["processID"]]["serviceName"] for s in spans
+                            if any(t["key"] in ("db.system", "db.system.name") and
+                                   t["value"] == "postgresql" for t in s["tags"])
+                        }
+                        required = {"DeploymentRequested.Publish", "Worker.Migration", "SignalR.notification"}
+                        if attempt in (0, 10, 19):
+                            print("Trace services", sorted(services), "DB callers", sorted(db_services),
+                                  "missing operations", sorted(required - operations))
+                        if (required <= operations and "CloudSwitch.Worker" in db_services
+                                and {"CloudSwitch.Api", "CloudSwitch.Worker", "CloudSwitch.Notifications"} <= services):
+                            print("Jaeger confirmed API, Worker, PostgreSQL and SignalR in one trace", trace)
                             raise SystemExit(0)
                     except (error.HTTPError, IndexError):
                         continue
-                raise TimeoutError("Missing SignalR span in Jaeger")
+                raise TimeoutError("Incomplete migration trace in Jaeger")
             if update["status"] == "Failed":
                 raise RuntimeError(update.get("errorCode"))
     raise TimeoutError("No successful SignalR result")
