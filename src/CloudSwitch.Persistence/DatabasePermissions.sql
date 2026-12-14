@@ -17,7 +17,7 @@ END $$;
 
 GRANT USAGE ON SCHEMA public TO cloudswitch_api, cloudswitch_worker, cloudswitch_notifications, cloudswitch_terraform;
 GRANT CREATE ON SCHEMA public TO cloudswitch_terraform;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO cloudswitch_terraform;
+GRANT SELECT, INSERT, UPDATE ON "NotificationDeliveries", "NotificationCursors" TO cloudswitch_notifications;
 GRANT SELECT, INSERT ON "Users" TO cloudswitch_api, cloudswitch_notifications;
 GRANT UPDATE ("Username") ON "Users" TO cloudswitch_api, cloudswitch_notifications;
 GRANT SELECT, INSERT ON "Deployments", "Targets" TO cloudswitch_api;

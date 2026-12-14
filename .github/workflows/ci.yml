@@ -171,3 +171,35 @@ jobs:
         run: docker build -f src/CloudSwitch.Notifications/Dockerfile .
       - name: Validate Kubernetes manifest
         run: python3 scripts/verify_kubernetes.py docker/k8s/cloudswitch.yaml
+      - name: Boot a clean Compose stack and verify three services
+        run: |
+          docker compose up -d --build --wait --wait-timeout 240 api worker notifications prometheus
+          bash scripts/smoke.sh
+      - name: Diagnose startup failure
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail 35 migrations permissions api worker notifications keycloak rabbitmq
+  minikube:
+    name: Minikube deployment
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Start isolated cluster
+        run: |
+          base=https://storage.googleapis.com/minikube/releases/v1.36.0/minikube-linux-amd64
+          curl -fsSL "$base" -o "$RUNNER_TEMP/minikube"
+          echo "$(curl -fsSL "$base.sha256")  $RUNNER_TEMP/minikube" | sha256sum -c -
+          sudo install "$RUNNER_TEMP/minikube" /usr/local/bin/minikube
+          minikube start --driver=docker --cpus=2 --memory=5400 --kubernetes-version=v1.33.1
+      - name: Deploy and wait for application services
+        run: bash scripts/minikube.sh
+      - name: Diagnose cluster failure
+        if: failure()
+        run: |
+          kubectl -n cloudswitch get pods
+          kubectl -n cloudswitch get events --sort-by=.lastTimestamp | tail -35
+          kubectl -n cloudswitch logs job/migrations --all-containers --tail=20 || true

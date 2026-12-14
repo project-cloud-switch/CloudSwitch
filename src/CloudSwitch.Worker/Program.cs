@@ -10,7 +10,9 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.AddSafeSerilog(builder.Configuration);
 builder.Services.AddCloudSwitchWorker(builder.Configuration, builder.Environment);
+builder.Services.AddProblemDetails();
 var app = builder.Build();
+app.UseExceptionHandler();
 app.UseMiddleware<HttpMetricsMiddleware>();
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false })
     .AllowAnonymous();
