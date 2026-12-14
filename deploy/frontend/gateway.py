@@ -1,6 +1,7 @@
 """Tunnel-only demo gateway. The application API remains JWT-authenticated."""
 import base64
 import hmac
+import http.client
 import json
 import os
 import threading
@@ -49,7 +50,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Referrer-Policy","no-referrer")
-        self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        if getattr(self, "monitoring", False):
+            if status == 401:
+                self.send_header("WWW-Authenticate", 'Basic realm="CloudSwitch monitoring", charset="UTF-8"')
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'")
+        else:
+            self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         self.send_header("Content-Length",str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -73,8 +79,9 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError):
             valid=False
         if not valid:
-            with LOCK:
-                FAILURES[ip]=(start,count+1)
+            if self.headers.get("Authorization"):
+                with LOCK:
+                    FAILURES[ip]=(start,count+1)
             self.reply(401,{"error":"Authentication required"})
         return valid
 
@@ -96,7 +103,52 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             self.reply(503,{"error":"CloudSwitch API unavailable"})
 
+    def monitor(self):
+        path = self.path.partition("?")[0]
+        prefix = path.split("/", 2)[1]
+        targets = {"prometheus": ("prometheus", 9090), "jaeger": ("jaeger", 16686)}
+        if prefix not in targets:
+            return False
+        self.monitoring = True
+        if not self.authorized():
+            return True
+        if path in ("/prometheus", "/jaeger", "/prometheus/"):
+            self.send_response(302)
+            self.send_header("Location", "/prometheus/query" if prefix == "prometheus" else "/jaeger/")
+            self.end_headers()
+            return True
+        if self.command == "POST":
+            if (path not in ("/prometheus/api/v1/query", "/prometheus/api/v1/query_range",
+                             "/prometheus/api/v1/series", "/prometheus/api/v1/labels")
+                    or self.headers.get("Origin") != ORIGIN
+                    or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
+                self.reply(403, {"error": "Only same-origin queries are allowed"})
+                return True
+        connection = http.client.HTTPConnection(*targets[prefix], timeout=20)
+        try:
+            headers = {"Accept": self.headers.get("Accept", "*/*")}
+            body = None
+            if self.command == "POST":
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 131072:
+                    raise ValueError()
+                body = self.rfile.read(size)
+                headers["Content-Type"] = "application/x-www-form-urlencoded"
+            connection.request(self.command, self.path, body, headers)
+            result = connection.getresponse()
+            data = result.read(16 * 1024 * 1024 + 1)
+            if len(data) > 16 * 1024 * 1024 or 300 <= result.status < 400:
+                raise ValueError()
+            self.reply(result.status, data, result.getheader("Content-Type", "application/octet-stream"))
+        except (ValueError, OSError, http.client.HTTPException):
+            self.reply(502, {"error": "Monitoring upstream unavailable"})
+        finally:
+            connection.close()
+        return True
+
     def do_GET(self):
+        if self.monitor():
+            return
         if self.path=="/dashboard/status":
             self.reply(200,{"enabled":True})
         elif self.path=="/release":
@@ -113,6 +165,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404,{"error":"Not found"})
 
     def do_POST(self):
+        if self.monitor():
+            return
         if self.path!="/api/v1/deployments":
             self.reply(404,{"error":"Not found"})
             return

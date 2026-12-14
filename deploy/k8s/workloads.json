@@ -1058,7 +1058,7 @@
                 "command": [
                   "sh",
                   "-ec",
-                  "for i in $(seq 1 90); do\n  if wget -qO- http://notifications/health/ready && wget -qO- http://worker/health/ready && wget -qO- http://prometheus:9090/-/ready && wget -qO- http://jaeger:16686/ >/dev/null; then exit 0; fi\n  sleep 3\ndone\nexit 1"
+                  "for i in $(seq 1 90); do\n  if wget -qO- http://notifications/health/ready && wget -qO- http://worker/health/ready && wget -qO- http://prometheus:9090/prometheus/-/ready && wget -qO- http://jaeger:16686/jaeger/ >/dev/null; then exit 0; fi\n  sleep 3\ndone\nexit 1"
                 ]
               }
             ]
@@ -1359,6 +1359,10 @@
                   {
                     "name": "GOMEMLIMIT",
                     "value": "140MiB"
+                  },
+                  {
+                    "name": "QUERY_BASE_PATH",
+                    "value": "/jaeger"
                   }
                 ]
               }
@@ -1449,7 +1453,9 @@
                   "--config.file=/etc/prometheus/prometheus.yml",
                   "--storage.tsdb.path=/prometheus",
                   "--storage.tsdb.retention.time=2h",
-                  "--storage.tsdb.retention.size=100MB"
+                  "--storage.tsdb.retention.size=100MB",
+                  "--web.external-url=https://cloudswitch.vetoshkin.com/prometheus/",
+                  "--web.route-prefix=/prometheus"
                 ]
               }
             ],

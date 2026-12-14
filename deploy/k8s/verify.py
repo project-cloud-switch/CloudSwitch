@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import subprocess
@@ -19,7 +20,7 @@ def check(path, expected):
     result = subprocess.run(
         ["curl", "-q", "--silent", "--show-error", "--max-time", "10",
          "--user-agent", "CloudSwitch-Readiness/1.0 (+https://github.com/project-cloud-switch/CloudSwitch)",
-         "--write-out", "\\n%{http_code}", url + path],
+         "--write-out", "\n%{http_code}", url + path],
         capture_output=True, timeout=15, check=True,
         env={"PATH": os.environ["PATH"]})
     body, _, status = result.stdout.rpartition(b"\n")
@@ -27,6 +28,27 @@ def check(path, expected):
         raise ValueError(f"{path}: HTTP {status.decode()}")
     if body.strip() != expected.encode():
         raise ValueError(f"{path}: unexpected response")
+
+
+def verify_monitoring():
+    if os.environ.get("VERIFY_DASHBOARD") != "true":
+        return
+    auth = base64.b64encode(("demo:" + os.environ["CLOUDSWITCH_WEB_PASSWORD"]).encode()).decode()
+    for path in ("/prometheus/query", "/jaeger/", "/prometheus/api/v1/query?query=up", "/jaeger/api/services"):
+        for signed in (False, True):
+            result = subprocess.run(
+                ["curl", "-q", "-sS", "--max-time", "10", "-H", "@-",
+                 "--user-agent", "CloudSwitch-Readiness/1.0 (+https://github.com/project-cloud-switch/CloudSwitch)", "-w", "\n%{http_code}", url + path],
+                input=("Authorization: Basic " + auth + "\n").encode() if signed else b"",
+                capture_output=True, timeout=15, check=True, env={"PATH": os.environ["PATH"]})
+            body, _, code = result.stdout.rpartition(b"\n")
+            if code != (b"200" if signed else b"401"):
+                raise SystemExit(f"{path}: HTTP {code.decode()} signed={signed}")
+            if signed and "/api/" in path:
+                json.loads(body)
+            elif signed and b"<html" not in body.lower():
+                raise ValueError(f"{path}: missing UI")
+    print("Both monitoring UIs and APIs passed authenticated and anonymous checks", flush=True)
 
 
 def rollout_complete():
@@ -56,6 +78,7 @@ while time.monotonic() < deadline:
             print("Confirmed K3s rollout", sha, flush=True)
         check("/release", sha)
         check("/health/ready", "Healthy")
+        verify_monitoring()
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
             summary.write(f"K3s rollout {sha} and API readiness verified: {url}/health/ready\n")
         print("Release and API readiness verified", flush=True)
