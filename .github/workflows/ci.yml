@@ -175,6 +175,9 @@ jobs:
         run: |
           docker compose up -d --build --wait --wait-timeout 240 api worker notifications prometheus
           bash scripts/smoke.sh
+          python3 scripts/e2e.py
+          docker compose up -d --wait --wait-timeout 180 elasticsearch kibana fluent-bit
+          bash scripts/check-logs.sh
       - name: Diagnose startup failure
         if: failure()
         run: |

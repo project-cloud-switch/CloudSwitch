@@ -55,7 +55,7 @@ with open(os.environ["GITHUB_ENV"],"a") as out:
     out.write("REGISTRY="+registry+"\n")
     out.write("IMAGE_PREFIX=cr.yandex/"+registry+"/cloudswitch\n")
     # Stable demo credentials, independent of commits; never place the authorized key on the VM.
-    for name in ("POSTGRES_PASSWORD","RABBITMQ_PASSWORD","KEYCLOAK_PASSWORD","DEMO_CLIENT_SECRET","DEMO_PASSWORD"):
+    for name in ("POSTGRES_PASSWORD","RABBITMQ_PASSWORD","KEYCLOAK_PASSWORD","NOTIFICATIONS_PASSWORD","DEMO_CLIENT_SECRET","DEMO_PASSWORD"):
         value = hmac.new(key["private_key"].encode(),("cloudswitch-coi-demo-v1:"+name).encode(),hashlib.sha256).hexdigest()
         print("::add-mask::"+value)
         out.write(name+"="+value+"\n")

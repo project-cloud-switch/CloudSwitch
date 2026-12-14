@@ -9,7 +9,7 @@ for service in Api Worker Notifications; do
   minikube -p minikube image load --overwrite=true "$image"
 done
 k create namespace cloudswitch --dry-run=client -o yaml | k apply -f -
-k create configmap cloudswitch-db-setup --from-file=permissions.sql=src/CloudSwitch.Persistence/DatabasePermissions.sql --from-file=logins.sql=docker/postgres/service-logins.sql --dry-run=client -o yaml | k apply -f -
+k create configmap cloudswitch-db-setup --from-file=permissions.sql=src/CloudSwitch.Persistence/DatabasePermissions.sql --from-file=docker/postgres/notifications-login.sql --from-file=logins.sql=docker/postgres/service-logins.sql --dry-run=client -o yaml | k apply -f -
 k create secret generic cloudswitch-realm --from-file=docker/keycloak/cloudswitch-realm.json --dry-run=client -o yaml | k apply -f -
 if ! k get secret cloudswitch-secrets >/dev/null 2>&1; then
   admin=$(openssl rand -hex 24)

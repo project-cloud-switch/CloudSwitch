@@ -75,8 +75,8 @@ services:
       TERRAFORM_PASSWORD: cloudswitch-terraform-dev
     volumes:
       - ./src/CloudSwitch.Persistence/DatabasePermissions.sql:/permissions.sql:ro
-      - ./docker/postgres/service-logins.sql:/logins.sql:ro
-    command: ["psql", "-h", "postgres", "-U", "cloudswitch", "-d", "cloudswitch", "-v", "ON_ERROR_STOP=1", "-1", "-f", "/permissions.sql", "-f", "/logins.sql"]
+      - ./docker/postgres:/setup:ro
+    command: ["psql", "-h", "postgres", "-U", "cloudswitch", "-d", "cloudswitch", "-v", "ON_ERROR_STOP=1", "-1", "-f", "/permissions.sql", "-f", "/setup/service-logins.sql"]
   api:
     build:
       context: .

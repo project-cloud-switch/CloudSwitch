@@ -44,7 +44,12 @@ def resource(kind, name, **extra):
 def encode(s):
     return base64.b64encode(s.encode()).decode()
 manifest=json.loads(Path("deploy/k8s/workloads.json").read_text().replace("__IMAGE_PREFIX__",os.environ["IMAGE_PREFIX"]).replace("__SHA__",SHA))
-config=resource("Secret","cloudswitch-config",type="Opaque",data={name:encode(os.environ[name]) for name in ("POSTGRES_PASSWORD","RABBITMQ_PASSWORD","KEYCLOAK_PASSWORD","DEMO_CLIENT_SECRET","DEMO_PASSWORD")})
+permissions = Path("src/CloudSwitch.Persistence/DatabasePermissions.sql").read_text()
+login = Path("docker/postgres/notifications-login.sql").read_text()
+manifest["items"].append(resource("ConfigMap", "db-grants", data={
+    "permissions.sql": permissions, "login.sql": login
+}))
+config=resource("Secret","cloudswitch-config",type="Opaque",data={name:encode(os.environ[name]) for name in ("POSTGRES_PASSWORD","RABBITMQ_PASSWORD","KEYCLOAK_PASSWORD","NOTIFICATIONS_PASSWORD","DEMO_CLIENT_SECRET","DEMO_PASSWORD")})
 dockerconfig={"auths":{"cr.yandex":{"auth":encode("iam:"+TOKEN)}}}
 pull=resource("Secret","yc-registry",type="kubernetes.io/dockerconfigjson",data={".dockerconfigjson":encode(json.dumps(dockerconfig))})
 assets={name:(Path("deploy/frontend")/name).read_text() for name in ("index.html","style.css","app.js","gateway.py")}

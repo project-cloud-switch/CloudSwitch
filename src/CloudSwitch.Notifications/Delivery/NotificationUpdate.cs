@@ -4,6 +4,7 @@ namespace CloudSwitch.Notifications.Delivery;
 
 public sealed record NotificationUpdate
 {
+    public string? TraceParent { get; init; } = System.Diagnostics.Activity.Current?.Id;
     public required string Kind { get; init; }
     public required Guid EventId { get; init; }
     public required Guid CorrelationId { get; init; }
