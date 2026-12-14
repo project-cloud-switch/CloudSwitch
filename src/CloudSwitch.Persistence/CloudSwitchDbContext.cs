@@ -24,6 +24,9 @@ public sealed class CloudSwitchDbContext(DbContextOptions<CloudSwitchDbContext> 
     public DbSet<Incident> Incidents => Set<Incident>();
     public DbSet<HealthObservation> Health => Set<HealthObservation>();
     public DbSet<TrafficGuard> TrafficGuards => Set<TrafficGuard>();
+    public DbSet<NotificationDelivery> NotificationDeliveries => Set<NotificationDelivery>();
+    public DbSet<NotificationCursor> NotificationCursors => Set<NotificationCursor>();
+    public DbSet<TrafficRouteState> TrafficRouteStates => Set<TrafficRouteState>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -129,6 +132,29 @@ public sealed class CloudSwitchDbContext(DbContextOptions<CloudSwitchDbContext> 
         {
             table.HasCheckConstraint("CK_TrafficGuards_State", "\"State\" IN ('Active', 'Uncertain', 'Cleared')");
         });
+
+        var deliveries = model.Entity<NotificationDelivery>();
+        deliveries.HasKey(x => x.EventId);
+        deliveries.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16);
+        deliveries.Property(x => x.State).HasConversion<string>().HasMaxLength(16);
+        deliveries.Property(x => x.Payload).HasColumnType("text");
+        deliveries.HasIndex(x => new { x.Kind, x.AggregateId, x.Sequence }).IsUnique();
+        deliveries.HasIndex(x => new { x.Kind, x.AggregateId, x.State, x.Sequence });
+
+        var cursors = model.Entity<NotificationCursor>();
+        cursors.HasKey(x => new { x.Kind, x.AggregateId });
+        cursors.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16);
+        cursors.Property(x => x.LastSequence).IsConcurrencyToken();
+
+        var routes = model.Entity<TrafficRouteState>();
+        routes.HasKey(x => x.Id);
+        routes.HasIndex(x => x.JobId).IsUnique();
+        routes.Property(x => x.Provider).HasMaxLength(128);
+        routes.Property(x => x.ZoneReference).HasMaxLength(256);
+        routes.Property(x => x.RecordName).HasMaxLength(256);
+        routes.Property(x => x.RecordType).HasMaxLength(16);
+        routes.Property(x => x.TargetEndpoint).HasMaxLength(2048);
+        routes.Property(x => x.TlsMode).HasMaxLength(32);
 
         model.AddInboxStateEntity();
         model.AddOutboxMessageEntity();

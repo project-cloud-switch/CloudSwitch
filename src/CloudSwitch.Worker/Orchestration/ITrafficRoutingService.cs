@@ -7,6 +7,7 @@ public sealed record RoutingExecutionContext
     public required Guid JobId { get; init; }
     public required Guid DeploymentId { get; init; }
     public required Guid UserId { get; init; }
+    public required string WorkerId { get; init; }
     public required long FencingToken { get; init; }
     public string? StateFingerprint { get; init; }
     public required string ExpectedApplicationIdentity { get; init; }
@@ -41,7 +42,14 @@ public sealed record RoutingInspectionResult
     public string? CurrentTarget { get; init; }
     public bool MatchesExpectedTarget { get; init; }
     public bool IsConflict { get; init; }
+    public string? ErrorCode { get; init; }
     public string? ErrorMessage { get; init; }
+
+    public static RoutingInspectionResult Failure(string errorCode, string message) => new()
+    {
+        ErrorCode = errorCode,
+        ErrorMessage = message
+    };
 
     public static RoutingInspectionResult Matches(string target) => new()
     {

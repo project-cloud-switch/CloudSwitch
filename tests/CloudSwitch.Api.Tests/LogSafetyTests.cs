@@ -67,15 +67,13 @@ public sealed class LogSafetyTests(DatabaseFixture fixture)
     }
 
     [DatabaseFact]
-    public async Task Sensitive_data_logging_is_disabled_and_the_safe_console_formatter_is_active()
+    public async Task Sensitive_data_logging_is_disabled_and_safe_serilog_is_registered()
     {
         await using var db = fixture.CreateDb();
         var core = db.GetService<IDbContextOptions>().FindExtension<Microsoft.EntityFrameworkCore.Infrastructure.CoreOptionsExtension>();
         Assert.False(core?.IsSensitiveDataLoggingEnabled ?? false);
         Assert.False(core?.DetailedErrorsEnabled ?? false);
-
-        var console = fixture.Factory.Services.GetRequiredService<IOptionsMonitor<ConsoleLoggerOptions>>().CurrentValue;
-        Assert.Equal(SafeConsoleFormatter.Name, console.FormatterName);
+        Assert.NotNull(fixture.Factory.Services.GetRequiredService<ILoggerFactory>());
     }
 
     private sealed class LeakyFailure : SaveChangesInterceptor

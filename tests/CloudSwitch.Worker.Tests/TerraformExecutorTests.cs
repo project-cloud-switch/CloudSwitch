@@ -225,6 +225,59 @@ public sealed class TerraformExecutorTests
     }
 
     [Fact]
+    public async Task Backend_config_supports_durable_reconciliation_without_persisting_secret_files()
+    {
+        const string backendSecret = "synthetic-backend-password";
+        var runner = new MockTerraformProcessRunner();
+        var tempDir = Path.Combine(Path.GetTempPath(), "tf_backend_test_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var executor = new TerraformInfrastructureExecutor(runner, new DeterministicVaultResolver(),
+                baseWorkingDirectory: tempDir, backendConnectionString: $"Host=postgres;Database=cloudswitch;Username=cloudswitch;Password={backendSecret}");
+            var request = CreateSampleProvisioningRequest(CreateSampleSpecification());
+            var result = await executor.ProvisionAsync(request);
+            Assert.True(result.IsSuccess);
+            Assert.Contains("\"pg\"", runner.BackendConfig);
+            using (var backendJson = JsonDocument.Parse(runner.BackendConfig!))
+            {
+                var backend = backendJson.RootElement.GetProperty("terraform").GetProperty("backend").GetProperty("pg");
+                Assert.Equal("public", backend.GetProperty("schema_name").GetString());
+                Assert.DoesNotContain(backendSecret, backend.GetProperty("conn_str").GetString());
+                Assert.Contains("host='postgres'", backend.GetProperty("conn_str").GetString());
+            }
+            Assert.False(File.Exists(Path.Combine(tempDir, $"{request.DeploymentId:N}_{request.Provider}", "backend.tf.json")));
+            var mainTf = await File.ReadAllTextAsync(Path.Combine(tempDir, $"{request.DeploymentId:N}_{request.Provider}", "main.tf.json"));
+            Assert.DoesNotContain(backendSecret, mainTf);
+
+            var restartDirectory = Path.Combine(tempDir, "new-worker-workdir");
+            var reconciled = await executor.ReconcileAsync(new ReconciliationRequest
+            {
+                DeploymentId = request.DeploymentId,
+                Provider = request.Provider,
+                TerraformModule = request.TerraformModule,
+                ExpectedTargetEndpoint = result.TargetEndpoint,
+                StateFingerprint = result.StateFingerprint,
+                Specification = request.Specification,
+                TargetConfigurationId = request.TargetConfigurationId,
+                WorkingDirectory = restartDirectory
+            });
+            Assert.True(reconciled.Exists);
+            Assert.Equal(result.TargetEndpoint, reconciled.ObservedTargetEndpoint);
+            Assert.False(File.Exists(Path.Combine(restartDirectory, "backend.tf.json")));
+            Assert.True(File.Exists(Path.Combine(restartDirectory, "main.tf.json")));
+            Assert.Equal(2, runner.CommandsExecuted.Count(command => command == "init -input=false -no-color"));
+            Assert.Equal(2, runner.CommandsExecuted.Count(command =>
+                command == $"workspace select -or-create=true cloudswitch-{request.DeploymentId:N}"));
+            Assert.Contains(backendSecret, runner.BackendPasswords);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Terraform_executor_rejects_target_inputs_that_override_protected_arguments()
     {
         var executor = new TerraformInfrastructureExecutor(new MockTerraformProcessRunner(), new DeterministicVaultResolver());
@@ -273,6 +326,8 @@ public sealed class TerraformExecutorTests
     private sealed class MockTerraformProcessRunner(string? outputsJson = null) : ITerraformProcessRunner
     {
         public List<string> CommandsExecuted { get; } = [];
+        public List<string> BackendPasswords { get; } = [];
+        public string? BackendConfig { get; private set; }
 
         public Task<ProcessExecutionResult> RunAsync(
             string executable,
@@ -283,6 +338,11 @@ public sealed class TerraformExecutorTests
             CancellationToken cancellationToken = default)
         {
             CommandsExecuted.Add($"{arguments}");
+            if (environmentVariables?.TryGetValue("PGPASSWORD", out var backendPassword) == true)
+                BackendPasswords.Add(backendPassword);
+            var backendPath = Path.Combine(workingDirectory, "backend.tf.json");
+            if (BackendConfig is null && File.Exists(backendPath))
+                BackendConfig = File.ReadAllText(backendPath);
             var stdout = "";
             if (arguments.Contains("output -json"))
             {

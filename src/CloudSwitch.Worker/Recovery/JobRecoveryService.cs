@@ -7,7 +7,7 @@ using Microsoft.Extensions.Options;
 namespace CloudSwitch.Worker.Recovery;
 
 public sealed class JobRecoveryService(IJobLeaseStore store, IMigrationOrchestrator orchestrator,
-    IOptions<WorkerOptions> options, ILogger<JobRecoveryService> logger) : BackgroundService
+    IOptions<WorkerOptions> options, ILogger<JobRecoveryService> logger, CloudSwitchMetrics? metrics = null) : BackgroundService
 {
     public async Task RecoverStaleJobsAsync(CancellationToken cancellationToken = default)
     {
@@ -23,6 +23,7 @@ public sealed class JobRecoveryService(IJobLeaseStore store, IMigrationOrchestra
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                metrics?.ObserveRecoveryAttempt();
                 await orchestrator.ExecuteMigrationAsync(request, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }

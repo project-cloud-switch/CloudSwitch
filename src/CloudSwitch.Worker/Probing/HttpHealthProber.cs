@@ -103,6 +103,12 @@ public sealed class HttpHealthProber : IHttpHealthProber, IDisposable
                     stopwatch.Stop();
                     return ProbeResult.Failure(ProbeStatusCategory.DnsFailure, $"DNS resolution failed for {currentUri.Host}: {ex.Message}", latency: stopwatch.Elapsed);
                 }
+                catch (HttpRequestException ex) when (ex.InnerException is System.Security.Authentication.AuthenticationException)
+                {
+                    stopwatch.Stop();
+                    return ProbeResult.Failure(ProbeStatusCategory.CertificateFailure,
+                        $"TLS certificate validation failed for {currentUri.Host}.", latency: stopwatch.Elapsed);
+                }
                 catch (HttpRequestException ex)
                 {
                     stopwatch.Stop();

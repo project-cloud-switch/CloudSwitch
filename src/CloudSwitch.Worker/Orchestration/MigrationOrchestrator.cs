@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using CloudSwitch.Contracts;
 using CloudSwitch.Contracts.Events;
 using CloudSwitch.Persistence;
@@ -16,13 +17,19 @@ public sealed class MigrationOrchestrator(
     IJobLeaseStore store,
     IOptions<WorkerOptions> options,
     ILogger<MigrationOrchestrator> logger,
-    IOptions<AccessOptions>? access = null) : IMigrationOrchestrator
+    IOptions<AccessOptions>? access = null,
+    CloudSwitchMetrics? metrics = null) : IMigrationOrchestrator
 {
     private readonly string workerId = $"{Environment.MachineName}:{Guid.NewGuid():N}";
 
     public async Task<MigrationOutcome> ExecuteMigrationAsync(DeploymentRequested request, CancellationToken cancellationToken = default)
     {
+        using var activity = CloudSwitchTelemetry.ActivitySource.StartActivity("Worker.Migration");
+        activity?.SetTag("cloudswitch.job_id", request.JobId);
+        activity?.SetTag("cloudswitch.deployment_id", request.DeploymentId);
+        activity?.SetTag("cloudswitch.correlation_id", request.CorrelationId);
         var settings = options.Value;
+        var started = Stopwatch.GetTimestamp();
         var duration = TimeSpan.FromSeconds(settings.LeaseSeconds);
         var lease = await store.TryAcquireAsync(request, workerId, duration, settings.MaxAttempts, cancellationToken);
         if (lease is null)
@@ -41,10 +48,12 @@ public sealed class MigrationOrchestrator(
         var endpoint = lease.TargetEndpoint;
         var sequence = lease.Sequence;
         var fingerprint = lease.StateFingerprint;
+        var jobStatus = JobStatus.Pending;
 
         async Task RecordAsync(JobStatus status, string? code = null, string? message = null,
             CancellationToken persistenceToken = default)
         {
+            jobStatus = status;
             JobStatusChanged? progress;
             try
             {
@@ -90,7 +99,8 @@ public sealed class MigrationOrchestrator(
 
             var traffic = specification.EntrypointDomain is not null && specification.TrafficRoutingProvider is not null
                 ? new CloudSwitch.Persistence.Domain.TrafficConfiguration(specification.TrafficRoutingProvider,
-                    specification.EntrypointDomain!, specification.TrafficZoneReference, specification.TrafficCredentialReference)
+                    specification.EntrypointDomain!, specification.TrafficZoneReference, specification.TrafficCredentialReference,
+                    specification.TrafficTtlSeconds, specification.TrafficTlsMode)
                 : null;
             if (ReferenceAccess.FindDenied(request.UserId, ReferenceAccess.Collect(specification), traffic,
                     access?.Value ?? new AccessOptions(), "traffic") is not null)
@@ -106,6 +116,7 @@ public sealed class MigrationOrchestrator(
                 JobId = request.JobId,
                 DeploymentId = request.DeploymentId,
                 UserId = request.UserId,
+                WorkerId = workerId,
                 FencingToken = lease.FencingToken,
                 StateFingerprint = fingerprint,
                 ExpectedApplicationIdentity = ApplicationIdentity.For(specification),
@@ -197,6 +208,9 @@ public sealed class MigrationOrchestrator(
                     specification.TrafficRoutingProvider,
                     RoutingContext(), stepLinked.Token);
 
+                if (inspected.ErrorCode is not null)
+                    return await FailAsync(inspected.ErrorCode, inspected.ErrorMessage ?? "Traffic routing inspection failed.");
+
                 if (inspected.IsConflict)
                 {
                     cutover = CutoverOutcome.Uncertain;
@@ -215,6 +229,7 @@ public sealed class MigrationOrchestrator(
                 {
                     // SAFE RESUME: Perform traffic cutover mutation
                     cutover = CutoverOutcome.Uncertain;
+                    metrics?.ObserveUncertainCutover();
                     await RecordAsync(JobStatus.Running);
 
                     var switched = await routing.CutoverAsync(
@@ -224,7 +239,8 @@ public sealed class MigrationOrchestrator(
                         RoutingContext(), stepLinked.Token);
 
                     if (!switched.IsSuccess)
-                        return await FailAsync("TRAFFIC_CUTOVER_FAILED", "Traffic cutover requires manual reconciliation.");
+                        return await FailAsync(switched.ErrorCode ?? "TRAFFIC_CUTOVER_FAILED",
+                            switched.Message ?? "Traffic cutover requires manual reconciliation.");
 
                     cutover = CutoverOutcome.Applied;
                 }
@@ -245,7 +261,8 @@ public sealed class MigrationOrchestrator(
                     RoutingContext(), stepLinked.Token);
 
                 if (!verified.IsSuccess)
-                    return await FailAsync("ENTRYPOINT_VERIFICATION_FAILED", "Public entrypoint verification failed.");
+                    return await FailAsync(verified.ErrorCode ?? "ENTRYPOINT_VERIFICATION_FAILED",
+                        verified.Message ?? "Public entrypoint verification failed.");
             }
 
             // Succeeded: complete migration!
@@ -291,6 +308,9 @@ public sealed class MigrationOrchestrator(
         {
             await stopHeartbeat.CancelAsync();
             await heartbeat;
+            metrics?.ObserveJobExecution(jobStatus.ToString(), phase.ToString(), Stopwatch.GetElapsedTime(started));
+            activity?.SetTag("cloudswitch.job_status", jobStatus.ToString());
+            activity?.SetTag("cloudswitch.phase", phase.ToString());
         }
     }
 

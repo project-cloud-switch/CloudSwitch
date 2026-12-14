@@ -43,10 +43,11 @@ public static class ContractMapping
         => new() { Mode = ConvertEnum<Contracts.RecoveryMode>(value.Mode), TargetConfigurationId = value.TargetConfigurationId };
 
     public static Domain.TrafficConfiguration ToDomain(this Contracts.TrafficConfiguration value)
-        => new(value.Driver, value.RecordName, value.ZoneReference, value.CredentialReference);
+        => new(value.Driver, value.RecordName, value.ZoneReference, value.CredentialReference, value.TtlSeconds, value.TlsMode);
 
     public static Contracts.TrafficConfiguration ToContract(this Domain.TrafficConfiguration value)
-        => new() { Driver = value.Driver, RecordName = value.RecordName, ZoneReference = value.ZoneReference, CredentialReference = value.CredentialReference };
+        => new() { Driver = value.Driver, RecordName = value.RecordName, ZoneReference = value.ZoneReference, CredentialReference = value.CredentialReference,
+            TtlSeconds = value.TtlSeconds, TlsMode = value.TlsMode };
 
     public static Contracts.TargetConfigurationSnapshot ToContract(this Domain.TargetConfigurationSnapshot value)
         => new()
@@ -70,6 +71,8 @@ public static class ContractMapping
             TerraformModule = value.Migration is { } migration ? $"{migration.Target.ModuleId}:{migration.Target.ModuleRevision}" : null,
             HealthCheck = value.Migration?.TargetHealthCheck.ToContract(),
             EntrypointDomain = value.Migration?.Traffic.RecordName, TrafficRoutingProvider = value.Migration?.Traffic.Driver,
+            TrafficTtlSeconds = value.Migration?.Traffic.TtlSeconds ?? 60,
+            TrafficTlsMode = value.Migration?.Traffic.TlsMode ?? "full_strict",
             TargetModuleSource = value.Migration?.Target.ModuleSource,
             TargetModuleRevision = value.Migration?.Target.ModuleRevision,
             TargetInputs = value.Migration?.Target.Inputs is { Count: > 0 } inputs ? new Dictionary<string, string>(inputs) : null,

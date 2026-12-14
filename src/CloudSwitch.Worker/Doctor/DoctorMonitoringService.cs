@@ -1,5 +1,6 @@
 using CloudSwitch.Contracts.Events;
 using CloudSwitch.Persistence;
+using CloudSwitch.Persistence.Diagnostics;
 using CloudSwitch.Persistence.Domain;
 using CloudSwitch.Worker.Probing;
 using MassTransit;
@@ -15,7 +16,8 @@ public sealed class DoctorMonitoringService(
     IServiceScopeFactory scopes,
     IHttpHealthProber prober,
     IOptions<DoctorOptions> options,
-    ILogger<DoctorMonitoringService> logger) : BackgroundService
+    ILogger<DoctorMonitoringService> logger,
+    CloudSwitchMetrics? metrics = null) : BackgroundService
 {
     public async Task PollDeploymentsOnceAsync(CancellationToken cancellationToken = default)
     {
@@ -63,6 +65,8 @@ public sealed class DoctorMonitoringService(
         var policy = deployment.Definition.HealthCheck;
         if (policy is null)
             return;
+        using var activity = CloudSwitchTelemetry.ActivitySource.StartActivity("Doctor.Probe");
+        activity?.SetTag("cloudswitch.deployment_id", deployment.Id);
 
         await using var transaction = await DeploymentTransactions.BeginAsync(db, deployment.Id, ct);
 
@@ -76,6 +80,8 @@ public sealed class DoctorMonitoringService(
 
         var probeTimeout = TimeSpan.FromSeconds(policy.TimeoutSeconds > 0 ? policy.TimeoutSeconds : 3);
         var probeResult = await prober.ProbeAsync(probeUri, probeTimeout, ct);
+        if (!probeResult.IsHealthy)
+            metrics?.ObserveProbeFailure(probeResult.Category.ToString());
 
         var observation = await db.Health.SingleOrDefaultAsync(h => h.DeploymentId == deployment.Id, ct);
         var openIncident = await db.Incidents

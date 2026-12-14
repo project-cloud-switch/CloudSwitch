@@ -265,6 +265,8 @@ public sealed class PersistenceTests(DatabaseFixture fixture)
             valid.Definition with { Application = valid.Definition.Application with { Image = valid.Definition.Application.Image + "\n" } },
             valid.Definition with { Application = valid.Definition.Application with { Settings = new() { ["KEY\n"] = "value" } } },
             valid.Definition with { HealthCheck = valid.Definition.HealthCheck with { FailureThreshold = 0 } },
+            valid.Definition with { Traffic = valid.Definition.Traffic with { TtlSeconds = 0 } },
+            valid.Definition with { Traffic = valid.Definition.Traffic with { TlsMode = "invalid" } },
             valid.Definition with { Recovery = new RecoveryPolicy { Mode = RecoveryMode.Automatic } },
             valid.Definition with { Application = valid.Definition.Application with { SecretReferences = new() { ["KEY"] = "plain-text-password" } } },
             valid.Definition with { Application = valid.Definition.Application with { SecretReferences = new() { ["KEY"] = "secret://demo/key\n" } } }
@@ -472,7 +474,10 @@ public sealed class PersistenceTests(DatabaseFixture fixture)
         {
             ("cloudswitch_api", "UPDATE \"Jobs\" SET \"Status\" = 'Running' WHERE false"),
             ("cloudswitch_worker", "UPDATE \"Deployments\" SET \"Name\" = 'changed' WHERE false"),
-            ("cloudswitch_worker", "UPDATE \"Jobs\" SET \"Request\" = '{}'::jsonb WHERE false")
+            ("cloudswitch_worker", "UPDATE \"Jobs\" SET \"Request\" = '{}'::jsonb WHERE false"),
+            ("cloudswitch_worker", "UPDATE \"TrafficRouteStates\" SET \"PriorState\" = 'overwritten' WHERE false"),
+            ("cloudswitch_notifications", "UPDATE \"Deployments\" SET \"Name\" = 'changed' WHERE false"),
+            ("cloudswitch_notifications", "UPDATE \"Jobs\" SET \"Status\" = 'Running' WHERE false")
         })
         {
             await using var connection = new NpgsqlConnection(fixture.ConnectionString);

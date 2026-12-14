@@ -28,6 +28,8 @@ services:
       - "127.0.0.1:55432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - ../src/CloudSwitch.Persistence/DatabasePermissions.sql:/docker-entrypoint-initdb.d/01-permissions.sql:ro
+      - ./docker/postgres/service-logins.sql:/docker-entrypoint-initdb.d/02-service-logins.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U cloudswitch -d cloudswitch"]
       interval: 5s
@@ -51,7 +53,165 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+  migrations:
+    build:
+      context: .
+      dockerfile: src/CloudSwitch.Api/Dockerfile
+    command: ["dotnet", "CloudSwitch.Api.dll", "--migrate"]
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Postgres: Host=postgres;Database=cloudswitch;Username=cloudswitch;Password=cloudswitch-dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    build:
+      context: .
+      dockerfile: src/CloudSwitch.Api/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://0.0.0.0:80
+      ConnectionStrings__Postgres: Host=postgres;Database=cloudswitch;Username=cloudswitch_api_login;Password=cloudswitch-api-dev
+      Authentication__Authority: http://keycloak:8080/realms/cloudswitch
+      Authentication__Audience: cloudswitch-api
+      Authentication__RequireHttpsMetadata: "false"
+      RabbitMq__Host: rabbitmq
+      RabbitMq__VirtualHost: /
+      RabbitMq__Username: cloudswitch
+      RabbitMq__Password: cloudswitch-dev
+      RabbitMq__ManagementUrl: http://rabbitmq:15672
+      OpenTelemetry__Endpoint: http://jaeger:4317
+    ports:
+      - "127.0.0.1:5080:80"
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      jaeger:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/80; printf 'GET /health/ready HTTP/1.0\r\n\r\n' >&3; grep -q '200' <&3"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+  worker:
+    build:
+      context: .
+      dockerfile: src/CloudSwitch.Worker/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://0.0.0.0:80
+      ConnectionStrings__Postgres: Host=postgres;Database=cloudswitch;Username=cloudswitch_worker_login;Password=cloudswitch-worker-dev
+      RabbitMq__Host: rabbitmq
+      RabbitMq__VirtualHost: /
+      RabbitMq__Username: cloudswitch
+      RabbitMq__Password: cloudswitch-dev
+      RabbitMq__ManagementUrl: http://rabbitmq:15672
+      Worker__Simulation: "true"
+      Terraform__BackendConnection: Host=postgres;Database=cloudswitch;Username=cloudswitch_terraform_login;Password=cloudswitch-terraform-dev
+      OpenTelemetry__Endpoint: http://jaeger:4317
+    ports:
+      - "127.0.0.1:5082:80"
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      jaeger:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/80; printf 'GET /health/ready HTTP/1.0\r\n\r\n' >&3; grep -q '200' <&3"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+  notifications:
+    build:
+      context: .
+      dockerfile: src/CloudSwitch.Notifications/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://0.0.0.0:80
+      ConnectionStrings__Postgres: Host=postgres;Database=cloudswitch;Username=cloudswitch_notifications_login;Password=cloudswitch-notifications-dev
+      Authentication__Authority: http://keycloak:8080/realms/cloudswitch
+      Authentication__Audience: cloudswitch-api
+      Authentication__RequireHttpsMetadata: "false"
+      RabbitMq__Host: rabbitmq
+      RabbitMq__VirtualHost: /
+      RabbitMq__Username: cloudswitch
+      RabbitMq__Password: cloudswitch-dev
+      RabbitMq__ManagementUrl: http://rabbitmq:15672
+      OpenTelemetry__Endpoint: http://jaeger:4317
+    ports:
+      - "127.0.0.1:5081:80"
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      jaeger:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/80; printf 'GET /health/ready HTTP/1.0\r\n\r\n' >&3; grep -q '200' <&3"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+  jaeger:
+    image: jaegertracing/all-in-one:1.65.0
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4317:4317"
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      api:
+        condition: service_started
+      worker:
+        condition: service_started
+      notifications:
+        condition: service_started
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.2
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    ports:
+      - "127.0.0.1:9200:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.19.2
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports:
+      - "127.0.0.1:5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+  fluent-bit:
+    image: fluent/fluent-bit:4.0.4
+    volumes:
+      - ./docker/fluent-bit/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /sys/fs/cgroup:/sys/fs/cgroup:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
 volumes:
   keycloak-data:
   postgres-data:
   rabbitmq-data:
+  elasticsearch-data:
