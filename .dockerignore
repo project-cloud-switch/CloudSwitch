@@ -8,3 +8,8 @@
 TestResults/
 docs/pr46-review.md
 docs/requirements-review.md
+**/.env
+**/TestResults/
+**/CodeCoverage/
+.idea/
+.vscode/

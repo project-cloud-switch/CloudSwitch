@@ -1,0 +1,8 @@
+[Unit]
+Description=Apply CloudSwitch Kubernetes release
+After=k3s.service
+Requires=k3s.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cloudswitch-release
+TimeoutStartSec=2400

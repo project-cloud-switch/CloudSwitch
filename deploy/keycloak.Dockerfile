@@ -1,0 +1,2 @@
+FROM quay.io/keycloak/keycloak:26.8.2
+COPY deploy/coi-realm.json /opt/keycloak/data/import/cloudswitch-realm.json

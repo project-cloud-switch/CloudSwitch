@@ -1,0 +1,11 @@
+[Unit]
+Description=CloudSwitch node firewall
+Wants=network-online.target
+After=network-online.target
+Before=k3s.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cloudswitch-firewall
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
