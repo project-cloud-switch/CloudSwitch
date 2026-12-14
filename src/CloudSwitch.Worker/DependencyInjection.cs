@@ -1,4 +1,5 @@
 using CloudSwitch.Persistence;
+using CloudSwitch.Persistence.Diagnostics;
 using CloudSwitch.Persistence.Repositories;
 using CloudSwitch.Worker.Consumers;
 using CloudSwitch.Worker.Doctor;
@@ -22,9 +23,11 @@ public static class DependencyInjection
         IConfiguration configuration, IHostEnvironment environment)
     {
         var isSimulation = configuration.GetValue<bool>("Worker:Simulation");
-        if (!environment.IsDevelopment() || !isSimulation)
+        if (isSimulation && !environment.IsDevelopment())
+            throw new InvalidOperationException("Deterministic simulation is available only in Development.");
+        if (!isSimulation && !RealExecutionConfigured(configuration))
             throw new InvalidOperationException(
-                "Real execution is disabled until durable Terraform state and authorized DNS routing are configured. Use Development with Worker:Simulation=true.");
+                "Real execution requires a durable Terraform backend, HTTPS Vault and explicitly enabled HTTPS Cloudflare routing.");
 
         var connection = configuration.GetConnectionString("Postgres")
             ?? throw new InvalidOperationException("ConnectionStrings:Postgres is required.");
@@ -40,8 +43,15 @@ public static class DependencyInjection
         services.AddOptions<HttpHealthProberOptions>().Bind(configuration.GetSection("Probing"));
         services.AddOptions<AccessOptions>().Bind(configuration.GetSection("Access")).ValidateOnStart();
         services.AddSingleton<IValidateOptions<AccessOptions>, AccessOptionsValidator>();
+        services.AddOptions<CloudflareOptions>().Bind(configuration.GetSection("Cloudflare"))
+            .ValidateDataAnnotations().ValidateOnStart();
         services.AddOptions<SourceOptions>().Bind(configuration.GetSection("Sources")).ValidateOnStart();
         services.AddDbContext<CloudSwitchDbContext>(options => options.UseNpgsql(connection));
+        services.AddSingleton(NpgsqlDataSource.Create(connection));
+        services.AddSingleton<DatabaseReadiness>();
+        services.AddSingleton<CloudSwitch.Persistence.Diagnostics.CloudSwitchMetrics>();
+        services.AddCloudSwitchTelemetry(configuration, "CloudSwitch.Worker");
+        services.AddHealthChecks().AddCheck<PostgresHealthCheck>("postgres", tags: ["ready"]);
 
         // Shared persistence services for Doctor and TrafficGuard reconciliation
         services.AddScoped<DeploymentRepository>();
@@ -53,6 +63,7 @@ public static class DependencyInjection
         services.AddSingleton<ApprovedModules>();
         services.AddScoped<JobSubmissionService>();
         services.AddScoped<ITrafficGuardReconciliationService, TrafficGuardReconciliationService>();
+        services.AddSingleton<ITrafficRouteStateStore, TrafficRouteStateStore>();
 
         // Probing
         services.AddSingleton<IHttpHealthProber, HttpHealthProber>();
@@ -70,19 +81,29 @@ public static class DependencyInjection
             services.AddSingleton(provider => provider.GetRequiredService<IOptions<VaultOptions>>().Value);
             services.AddSingleton<IVaultSecretResolver, ScopedVaultSecretResolver>();
             services.AddSingleton<ITerraformProcessRunner, TerraformProcessRunner>();
-            services.AddSingleton<IInfrastructureExecutor, TerraformInfrastructureExecutor>();
+            services.AddSingleton<IInfrastructureExecutor>(provider => new TerraformInfrastructureExecutor(
+                provider.GetRequiredService<ITerraformProcessRunner>(),
+                provider.GetRequiredService<IVaultSecretResolver>(),
+                backendConnectionString: configuration.GetValue<string>("Terraform:BackendConnection")));
             services.AddSingleton<ITargetHealthValidator, HttpTargetHealthValidator>();
-            services.AddSingleton<ITrafficRoutingService, DeterministicTrafficRoutingService>();
+            services.AddHttpClient<CloudflareTrafficRoutingService>((provider, client) =>
+            {
+                client.BaseAddress = provider.GetRequiredService<IOptions<CloudflareOptions>>().Value.BaseAddress;
+                client.Timeout = Timeout.InfiniteTimeSpan;
+            });
+            services.AddSingleton<ITrafficRoutingService>(provider =>
+                provider.GetRequiredService<CloudflareTrafficRoutingService>());
         }
 
         services.AddSingleton<IJobLeaseStore, PostgresJobLeaseStore>();
         services.AddSingleton<IMigrationOrchestrator, MigrationOrchestrator>();
         services.AddHostedService<DoctorMonitoringService>();
         services.AddHostedService<JobRecoveryService>();
+        services.AddHostedService<MetricsService>();
 
         services.Configure<MassTransitHostOptions>(options =>
         {
-            options.WaitUntilStarted = true;
+            options.WaitUntilStarted = configuration.GetValue("RabbitMq:WaitUntilStarted", true);
             options.StartTimeout = TimeSpan.FromSeconds(30);
             options.StopTimeout = TimeSpan.FromSeconds(10);
         });
@@ -90,6 +111,7 @@ public static class DependencyInjection
         services.AddMassTransit(bus =>
         {
             bus.AddConsumer<DeploymentRequestedConsumer>();
+            bus.ConfigureHealthCheckOptions(options => options.Tags.Add("ready"));
             bus.AddEntityFrameworkOutbox<CloudSwitchDbContext>(outbox =>
             {
                 outbox.UsePostgres();
@@ -113,5 +135,18 @@ public static class DependencyInjection
         });
 
         return services;
+    }
+
+    private static bool RealExecutionConfigured(IConfiguration configuration)
+    {
+        var vault = configuration["Vault:Address"];
+        var cloudflare = configuration["Cloudflare:BaseAddress"];
+        return !string.IsNullOrWhiteSpace(configuration["Terraform:BackendConnection"])
+            && !string.IsNullOrWhiteSpace(configuration["Vault:Token"])
+            && Uri.TryCreate(vault, UriKind.Absolute, out var vaultAddress) && vaultAddress.Scheme == Uri.UriSchemeHttps
+            && configuration.GetValue<bool>("Cloudflare:Enabled")
+            && (string.IsNullOrWhiteSpace(cloudflare)
+                || Uri.TryCreate(cloudflare, UriKind.Absolute, out var cloudflareAddress)
+                && cloudflareAddress.Scheme == Uri.UriSchemeHttps);
     }
 }

@@ -10,9 +10,14 @@ REQUIRED_SUITES = {
     "CloudSwitch.Api.Tests.WorkerPersistenceTests",
     "CloudSwitch.Api.Tests.WorkerMessagingTests",
 }
+NOTIFICATION_REQUIRED_SUITES = {
+    "CloudSwitch.Notifications.Tests.NotificationDeliveryTests",
+    "CloudSwitch.Notifications.Tests.NotificationRabbitTests",
+    "CloudSwitch.Notifications.Tests.NotificationResyncTests",
+}
 
 
-def verify(path: Path) -> int:
+def verify(path: Path, required_suites=REQUIRED_SUITES) -> int:
     root = ET.parse(path).getroot()
     results = root.findall("t:Results/t:UnitTestResult", NS)
     if not results:
@@ -33,17 +38,21 @@ def verify(path: Path) -> int:
         if test.get("id") in passed_ids
         for method in test.findall("t:TestMethod", NS)
     }
-    missing = REQUIRED_SUITES - suites
+    missing = required_suites - suites
     if missing:
         raise ValueError(f"Required integration suites did not run: {sorted(missing)}")
     return len(results)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Usage: verify_integration_results.py <integration.trx>")
+    if len(sys.argv) == 3 and sys.argv[2] == "--notifications":
+        required = NOTIFICATION_REQUIRED_SUITES
+    elif len(sys.argv) == 2:
+        required = REQUIRED_SUITES
+    else:
+        sys.exit("Usage: verify_integration_results.py <integration.trx> [--notifications]")
     try:
-        count = verify(Path(sys.argv[1]))
+        count = verify(Path(sys.argv[1]), required)
     except (OSError, ET.ParseError, ValueError) as error:
         sys.exit(f"Integration verification failed: {error}")
     print(f"Verified {count} passing integration tests; no skips; all required suites ran.")

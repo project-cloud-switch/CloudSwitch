@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using CloudSwitch.Contracts;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace CloudSwitch.Worker.Infrastructure;
 
@@ -38,6 +39,8 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
     private readonly IVaultSecretResolver _vaultResolver;
     private readonly string _terraformExecutable;
     private readonly string _baseWorkingDirectory;
+    private readonly string? _backendConnectionString;
+    private readonly string? _backendPassword;
     private readonly HashSet<string> _approvedModules;
     private readonly ILogger<TerraformInfrastructureExecutor>? _logger;
 
@@ -47,12 +50,22 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
         string? baseWorkingDirectory = null,
         string? terraformExecutable = null,
         IEnumerable<string>? approvedModules = null,
-        ILogger<TerraformInfrastructureExecutor>? logger = null)
+        ILogger<TerraformInfrastructureExecutor>? logger = null,
+        string? backendConnectionString = null)
     {
         _runner = runner ?? throw new ArgumentNullException(nameof(runner));
         _vaultResolver = vaultResolver ?? throw new ArgumentNullException(nameof(vaultResolver));
         _terraformExecutable = terraformExecutable ?? "terraform";
         _baseWorkingDirectory = baseWorkingDirectory ?? Path.Combine(Path.GetTempPath(), "cloudswitch_tf");
+        if (!string.IsNullOrWhiteSpace(backendConnectionString))
+        {
+            var backend = new NpgsqlConnectionStringBuilder(backendConnectionString);
+            if (string.IsNullOrWhiteSpace(backend.Host) || string.IsNullOrWhiteSpace(backend.Database)
+                || string.IsNullOrWhiteSpace(backend.Username))
+                throw new ArgumentException("Terraform backend requires host, database and username.", nameof(backendConnectionString));
+            _backendConnectionString = PostgresBackendConnection(backend);
+            _backendPassword = backend.Password;
+        }
         _approvedModules = approvedModules is not null
             ? new HashSet<string>(approvedModules, StringComparer.OrdinalIgnoreCase)
             : DefaultApprovedModules;
@@ -163,10 +176,11 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
         await File.WriteAllTextAsync(metaPath, meta.ToJsonString(), cancellationToken);
 
         // 8. Execute Terraform init and apply
+        var backendPath = WriteBackendConfigIfNeeded(workDir);
         try
         {
             var initResult = await _runner.RunAsync(
-                _terraformExecutable, "init -input=false -no-color", workDir, timeout: TimeSpan.FromMinutes(2), cancellationToken: cancellationToken);
+                _terraformExecutable, "init -input=false -no-color", workDir, environmentVariables: BackendEnvironment(), timeout: TimeSpan.FromMinutes(2), cancellationToken: cancellationToken);
 
             if (initResult.ExitCode != 0)
             {
@@ -175,8 +189,19 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
                     DateTimeOffset.UtcNow - startTime);
             }
 
+            if (_backendConnectionString is not null)
+            {
+                var workspaceResult = await _runner.RunAsync(_terraformExecutable,
+                    $"workspace select -or-create=true {WorkspaceName(request.DeploymentId)}", workDir,
+                    environmentVariables: BackendEnvironment(), timeout: TimeSpan.FromSeconds(30), cancellationToken: cancellationToken);
+                if (workspaceResult.ExitCode != 0)
+                    return ProvisioningResult.Failure("TERRAFORM_WORKSPACE_FAILED",
+                        OutputSanitizer.Sanitize($"terraform workspace selection failed: {workspaceResult.StandardError}"),
+                        DateTimeOffset.UtcNow - startTime);
+            }
+
             var applyResult = await _runner.RunAsync(
-                _terraformExecutable, "apply -input=false -auto-approve -no-color", workDir, timeout: request.Timeout, cancellationToken: cancellationToken);
+                _terraformExecutable, "apply -input=false -auto-approve -no-color", workDir, environmentVariables: BackendEnvironment(), timeout: request.Timeout, cancellationToken: cancellationToken);
 
             if (applyResult.ExitCode != 0)
             {
@@ -186,7 +211,7 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
             }
 
             var outputResult = await _runner.RunAsync(
-                _terraformExecutable, "output -json", workDir, timeout: TimeSpan.FromSeconds(30), cancellationToken: cancellationToken);
+                _terraformExecutable, "output -json", workDir, environmentVariables: BackendEnvironment(), timeout: TimeSpan.FromSeconds(30), cancellationToken: cancellationToken);
             if (outputResult.ExitCode != 0)
                 return ProvisioningResult.Failure("TERRAFORM_OUTPUT_FAILED",
                     OutputSanitizer.Sanitize($"terraform output failed: {outputResult.StandardError}"), DateTimeOffset.UtcNow - startTime);
@@ -204,10 +229,8 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
         }
         finally
         {
-            if (File.Exists(sensitiveVarsPath))
-            {
-                try { File.Delete(sensitiveVarsPath); } catch { /* ignore */ }
-            }
+            DeleteSensitiveFile(sensitiveVarsPath);
+            DeleteSensitiveFile(backendPath);
         }
     }
 
@@ -216,11 +239,38 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
         var workDir = request.WorkingDirectory ?? Path.Combine(_baseWorkingDirectory, $"{request.DeploymentId:N}_{request.Provider}");
         var metaPath = Path.Combine(workDir, ".cloudswitch_meta.json");
         var statePath = Path.Combine(workDir, "terraform.tfstate");
-
-        if (!Directory.Exists(workDir) || (!File.Exists(metaPath) && !File.Exists(statePath)))
+        var backendPath = WriteBackendConfigIfNeeded(workDir);
+        try
         {
-            return ReconciliationResult.NotFound(
-                $"No existing target infrastructure found for deployment {request.DeploymentId} on provider {request.Provider}.");
+            if (_backendConnectionString is null && (!Directory.Exists(workDir) || (!File.Exists(metaPath) && !File.Exists(statePath))))
+            {
+                return ReconciliationResult.NotFound(
+                    $"No existing target infrastructure found for deployment {request.DeploymentId} on provider {request.Provider}.");
+        }
+
+        if (_backendConnectionString is not null)
+        {
+            if (request.Specification is null || !ApprovedProviders.Contains(request.Provider)
+                || !_approvedModules.Contains(request.TerraformModule)
+                || request.Specification.Provider != request.Provider
+                || request.Specification.TerraformModule != request.TerraformModule
+                || request.TargetConfigurationId != request.Specification.TargetConfigurationId)
+                return ReconciliationResult.Conflict("CONFLICTING_TARGET_STATE",
+                    "A consistent frozen target specification is required for durable state reconciliation.");
+            Directory.CreateDirectory(workDir);
+            await File.WriteAllTextAsync(Path.Combine(workDir, "main.tf.json"),
+                GenerateTerraformConfig(request.Specification), cancellationToken);
+            var initResult = await _runner.RunAsync(_terraformExecutable,
+                "init -input=false -no-color", workDir, environmentVariables: BackendEnvironment(), timeout: TimeSpan.FromMinutes(2), cancellationToken: cancellationToken);
+            if (initResult.ExitCode != 0)
+                return ReconciliationResult.Conflict("CONFLICTING_TARGET_STATE",
+                    OutputSanitizer.Sanitize($"Unable to initialize the durable backend: {initResult.StandardError}"));
+            var workspaceResult = await _runner.RunAsync(_terraformExecutable,
+                $"workspace select -or-create=true {WorkspaceName(request.DeploymentId)}", workDir,
+                environmentVariables: BackendEnvironment(), timeout: TimeSpan.FromSeconds(30), cancellationToken: cancellationToken);
+            if (workspaceResult.ExitCode != 0)
+                return ReconciliationResult.Conflict("CONFLICTING_TARGET_STATE",
+                    OutputSanitizer.Sanitize($"Unable to select the durable workspace: {workspaceResult.StandardError}"));
         }
 
         string? savedFingerprint = null;
@@ -245,7 +295,7 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
 
         // Run terraform output to inspect existing provisioned state
         var outputResult = await _runner.RunAsync(
-            _terraformExecutable, "output -json", workDir, timeout: TimeSpan.FromSeconds(30), cancellationToken: cancellationToken);
+            _terraformExecutable, "output -json", workDir, environmentVariables: BackendEnvironment(), timeout: TimeSpan.FromSeconds(30), cancellationToken: cancellationToken);
 
         if (outputResult.ExitCode != 0)
         {
@@ -268,6 +318,68 @@ public sealed partial class TerraformInfrastructureExecutor : IInfrastructureExe
             deployedId,
             savedFingerprint ?? request.StateFingerprint ?? "converged",
             isHealthy: true);
+        }
+        finally
+        {
+            DeleteSensitiveFile(backendPath);
+        }
+    }
+
+    private string? WriteBackendConfigIfNeeded(string workDir)
+    {
+        if (_backendConnectionString is null)
+            return null;
+        Directory.CreateDirectory(workDir);
+        var path = Path.Combine(workDir, "backend.tf.json");
+        var config = new JsonObject
+        {
+            ["terraform"] = new JsonObject
+            {
+                ["backend"] = new JsonObject
+                {
+                    ["pg"] = new JsonObject
+                    {
+                        ["conn_str"] = _backendConnectionString,
+                        ["schema_name"] = "public"
+                    }
+                }
+            }
+        };
+        File.WriteAllText(path, config.ToJsonString());
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        return path;
+    }
+
+    private IReadOnlyDictionary<string, string>? BackendEnvironment()
+        => string.IsNullOrEmpty(_backendPassword)
+            ? null
+            : new Dictionary<string, string> { ["PGPASSWORD"] = _backendPassword };
+
+    private static string PostgresBackendConnection(NpgsqlConnectionStringBuilder backend)
+    {
+        var sslMode = backend.SslMode switch
+        {
+            SslMode.Disable => "disable",
+            SslMode.Allow => "allow",
+            SslMode.Prefer => "prefer",
+            SslMode.Require => "require",
+            SslMode.VerifyCA => "verify-ca",
+            SslMode.VerifyFull => "verify-full",
+            _ => throw new ArgumentException("Unsupported Terraform backend TLS mode.")
+        };
+        static string Quote(string value) => $"'{value.Replace("\\", "\\\\").Replace("'", "\\'")}'";
+        return $"host={Quote(backend.Host!)} port={backend.Port} dbname={Quote(backend.Database!)} user={Quote(backend.Username!)} sslmode={sslMode}";
+    }
+
+    private static string WorkspaceName(Guid deploymentId) => $"cloudswitch-{deploymentId:N}";
+
+    private static void DeleteSensitiveFile(string? path)
+    {
+        if (path is not null && File.Exists(path))
+        {
+            try { File.Delete(path); } catch { /* best-effort cleanup */ }
+        }
     }
 
     private static string GenerateTerraformConfig(DeploymentSpecification spec)

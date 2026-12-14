@@ -1,4 +1,8 @@
 using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using CloudSwitch.Contracts;
 using CloudSwitch.Worker.Orchestration;
@@ -248,6 +252,36 @@ public sealed class HttpHealthProberTests : IDisposable
 
         Assert.False(result.IsHealthy);
         Assert.Equal(ProbeStatusCategory.SecurityPolicyViolation, result.Category);
+    }
+
+    [Fact]
+    public async Task Invalid_tls_certificate_is_reported_as_certificate_failure()
+    {
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest("CN=127.0.0.1", rsa,
+            HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var generated = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1),
+            DateTimeOffset.UtcNow.AddMinutes(5));
+        using var certificate = X509CertificateLoader.LoadPkcs12(generated.Export(X509ContentType.Pfx), password: null);
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var server = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            await using var stream = new SslStream(client.GetStream());
+            try { await stream.AuthenticateAsServerAsync(certificate); }
+            catch (IOException) { }
+            catch (System.Security.Authentication.AuthenticationException) { }
+        });
+
+        using var prober = new HttpHealthProber(new HttpHealthProberOptions { AllowedHosts = ["127.0.0.1"] });
+        var result = await prober.ProbeAsync(new Uri($"https://127.0.0.1:{port}/health"), TimeSpan.FromSeconds(2));
+        listener.Stop();
+        await server;
+
+        Assert.False(result.IsHealthy);
+        Assert.Equal(ProbeStatusCategory.CertificateFailure, result.Category);
     }
 
     [Fact]

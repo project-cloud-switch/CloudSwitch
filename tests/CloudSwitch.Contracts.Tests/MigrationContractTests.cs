@@ -88,6 +88,8 @@ public class MigrationContractTests
                 },
                 EntrypointDomain = "pay.company.com",
                 TrafficRoutingProvider = "cloudflare",
+                TrafficTtlSeconds = 45,
+                TrafficTlsMode = "full_strict",
                 TargetConfigurationRevision = 7
             }
         };
@@ -110,6 +112,8 @@ public class MigrationContractTests
         Assert.Equal("vault://secret/data/infra/registry#token", deserialized.Specification.ImagePullSecretReference);
         Assert.Equal("vault://secret/data/prod/payment/db#conn", deserialized.Specification.SecretReferences!["DB_CONNECTION"]);
         Assert.Equal("pay.company.com", deserialized.Specification.EntrypointDomain);
+        Assert.Equal(45, deserialized.Specification.TrafficTtlSeconds);
+        Assert.Equal("full_strict", deserialized.Specification.TrafficTlsMode);
         Assert.Equal("container-vm-selectel:v1.0.0", deserialized.Specification.TerraformModule);
         Assert.Equal(7, deserialized.Specification.TargetConfigurationRevision);
         Assert.Equal("/healthz", deserialized.Specification.HealthCheck!.Path);

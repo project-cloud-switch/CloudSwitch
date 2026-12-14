@@ -7,6 +7,7 @@ public sealed class AccessOptions
 {
     /// <summary>Zones the operator has delegated to users. Do not grant one zone to several users.</summary>
     public List<DnsZoneGrant> DnsZones { get; set; } = [];
+    public List<string> RevokedVaultReferences { get; set; } = [];
 }
 
 public sealed class DnsZoneGrant
@@ -26,8 +27,12 @@ public static class ReferenceAccess
         TrafficConfiguration? traffic, AccessOptions options, string trafficField = "definition.traffic")
     {
         foreach (var (field, reference) in secrets)
+        {
+            if (options.RevokedVaultReferences.Contains(reference, StringComparer.Ordinal))
+                return field;
             if (!VaultReference.TryParse(reference, out var parsed) || !parsed.IsInUserNamespace(userId))
                 return field;
+        }
 
         if (traffic is { Driver: "cloudflare-dns" } && !ZoneAllowed(userId, traffic, options))
             return trafficField;
@@ -89,6 +94,9 @@ public sealed class AccessOptionsValidator : IValidateOptions<AccessOptions>
     public ValidateOptionsResult Validate(string? name, AccessOptions options)
     {
         var failures = new List<string>();
+        foreach (var reference in options.RevokedVaultReferences)
+            if (!VaultReference.TryParse(reference, out var parsed) || parsed.Canonical != reference)
+                failures.Add($"Access:RevokedVaultReferences '{reference}' must be a canonical vault://path#key reference.");
         var zones = new List<(string Zone, Guid User)>();
         for (var i = 0; i < options.DnsZones.Count; i++)
         {

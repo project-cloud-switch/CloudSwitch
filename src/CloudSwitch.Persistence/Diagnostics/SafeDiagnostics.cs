@@ -1,6 +1,7 @@
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -16,6 +17,18 @@ public static class SafeDiagnostics
     public const string Timeout = "timeout";
     public const string Canceled = "canceled";
     public const string Internal = "internal_error";
+    private const string Redacted = "***REDACTED***";
+    private static readonly Regex SecretPair = new(
+        "(?i)(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|cookie)\\s*[:=]\\s*(\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|[^\\s,;&\"']+)",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex BearerToken = new(@"\bBearer\s+[A-Za-z0-9._~+/=\-]+",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex UrlUserInfo = new(@"\b([A-Za-z][A-Za-z0-9+.\-]*://)[^/\s@]*@",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex VaultReference = new(@"\bvault://\S*",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex PrivateKey = new(@"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     public static string Categorize(Exception exception)
     {
@@ -73,6 +86,26 @@ public static class SafeDiagnostics
         if (stack.Length > 0)
             builder.Append(" stack: ").Append(stack);
         return Truncate(builder.ToString(), 2000);
+    }
+
+    public static string Sanitize(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "";
+        try
+        {
+            var text = value.Length > 4000 ? value[..4000] : value;
+            text = PrivateKey.Replace(text, Redacted);
+            text = SecretPair.Replace(text, Redacted);
+            text = BearerToken.Replace(text, "Bearer " + Redacted);
+            text = UrlUserInfo.Replace(text, "$1" + Redacted + "@");
+            text = VaultReference.Replace(text, "vault://" + Redacted);
+            return Clean(text);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return "[output withheld: it could not be sanitized safely]";
+        }
     }
 
     public static string Clean(string? value)

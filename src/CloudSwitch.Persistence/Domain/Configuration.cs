@@ -79,18 +79,25 @@ public sealed record TrafficConfiguration
     public string RecordName { get; }
     public string? ZoneReference { get; }
     public string? CredentialReference { get; }
+    public int TtlSeconds { get; }
+    public string TlsMode { get; }
 
-    public TrafficConfiguration(string driver, string recordName, string? zoneReference = null, string? credentialReference = null)
+    public TrafficConfiguration(string driver, string recordName, string? zoneReference = null, string? credentialReference = null,
+        int ttlSeconds = 60, string tlsMode = "full_strict")
     {
         DomainGuard.Require(driver is "simulation" or "cloudflare-dns", "Traffic driver is invalid.");
         DomainGuard.Require(recordName is { Length: <= 253 } && Uri.CheckHostName(recordName) == UriHostNameType.Dns,
             "Traffic control requires a DNS entrypoint name.");
         DomainGuard.Require(driver != "cloudflare-dns" || !string.IsNullOrWhiteSpace(zoneReference)
             && ConfigurationRules.SecretReference(credentialReference), "DNS traffic control requires a zone and credential reference.");
+        DomainGuard.Require(ttlSeconds is >= 1 and <= 300, "DNS TTL must be between 1 and 300 seconds.");
+        DomainGuard.Require(tlsMode is "full_strict" or "full" or "flexible" or "off", "TLS mode is invalid.");
         Driver = driver;
         RecordName = recordName;
         ZoneReference = zoneReference;
         CredentialReference = credentialReference;
+        TtlSeconds = ttlSeconds;
+        TlsMode = tlsMode;
     }
 }
 

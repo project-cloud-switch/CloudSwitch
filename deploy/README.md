@@ -6,7 +6,7 @@ Kubernetes manifests: deploy/k8s/workloads.json (standard Kubernetes List with D
 
 Public demo endpoints: /, /release, /health/live, /health/ready, /openapi/v1.json. Other routes blocked by nginx; no public credentials or control-plane access. This is a course demo, not a production installation. No TLS. Node firewall blocks inbound traffic other than HTTP and pod access to metadata. The workflow temporarily transfers a short-lived IAM token for private registry pulls; it is a Kubernetes Secret, not the authorized private key, and expires. A dedicated pull-only identity is preferable for production. The CI workflow requests removal of release metadata after rollout. Stable demo passwords are derived from the authorized key; key rotation requires coordinated credential migration. A 10 GiB SSD and 4 GiB RAM are tight, subject to available YC quota and workload pressure. No deletion of old instances, data or registry images is automatic.
 
-Local development remains unchanged. GitHub secret: YC_SERVICE_ACCOUNT_KEY. For normal CD, merge this branch after verification.
+Local development remains unchanged. GitHub secret: YC_SERVICE_ACCOUNT_KEY. Pushes to ci/yc-vm-deploy run a live demo deployment. After merge, successful main CI deploys only when the repository variable YC_DEPLOY_ENABLED is true. When the tunnel is configured, verification checks the HTTPS dashboard release and API readiness through the tunnel. Static previews use the VM's HTTP address. Both modes require a matching K3s rollout marker.
 
 ## Minimal dashboard
 

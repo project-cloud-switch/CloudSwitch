@@ -39,6 +39,11 @@ public sealed record TargetRequest
 
 public sealed record JobRequest(Guid TargetConfigurationId);
 
+public sealed record ReconcileTrafficGuardRequest
+{
+    public required string Evidence { get; init; }
+}
+
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MonitoringUpdateRequest
 {

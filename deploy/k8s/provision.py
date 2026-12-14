@@ -58,6 +58,8 @@ if tunnel and password:
         raise SystemExit("Dashboard password must be at least 16 characters")
     manifest["items"].append(resource("Secret","dashboard-secrets",type="Opaque",data={"password":encode(password),"tunnel-token":encode(tunnel)}))
     manifest["items"].append(json.loads(Path("deploy/k8s/dashboard.json").read_text().replace("__SHA__",SHA)))
+    with open(os.environ["GITHUB_ENV"], "a") as env:
+        env.write("VERIFY_DASHBOARD=true\n")
     print("Secure dashboard workloads included",flush=True)
 else:
     print("Dashboard static preview only; tunnel and password not configured",flush=True)

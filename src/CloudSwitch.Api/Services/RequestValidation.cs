@@ -64,6 +64,8 @@ internal static partial class RequestValidation
                 "definition.traffic.recordName", "A DNS entrypoint name is required.");
             Check(traffic.Driver != "cloudflare-dns" || !string.IsNullOrWhiteSpace(traffic.ZoneReference)
                 && SecretReference(traffic.CredentialReference ?? ""), "definition.traffic", "DNS traffic control requires a zone and vault://path#key credential reference.");
+            Check(traffic.TtlSeconds is >= 1 and <= 300, "definition.traffic.ttlSeconds", "DNS TTL must be between 1 and 300 seconds.");
+            Check(traffic.TlsMode is "full_strict" or "full" or "flexible" or "off", "definition.traffic.tlsMode", "TLS mode must be full_strict, full, flexible or off.");
         }
         return errors;
         void Check(bool valid, string field, string message) { if (!valid) errors[field] = [message]; }

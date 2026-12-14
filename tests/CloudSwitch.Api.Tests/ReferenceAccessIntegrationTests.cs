@@ -145,6 +145,35 @@ public sealed class ReferenceAccessIntegrationTests(DatabaseFixture fixture)
     }
 
     [DatabaseFact]
+    public async Task Revoked_individual_vault_secret_blocks_new_jobs_but_replay_preserves_original_job()
+    {
+        var subject = Unique("secret-revoke");
+        using var plain = Client(subject);
+        var userId = await PersistenceTests.UserIdAsync(plain);
+        var reference = PersistenceTests.Secret(userId, "app#key");
+        using var created = await plain.PostAsJsonAsync("/api/v1/deployments", WithSecret(userId, reference));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var deployment = (await created.Content.ReadFromJsonAsync<DeploymentResponse>())!;
+        var target = await PersistenceTests.CreateTargetAsync(plain, deployment.Id);
+        using var first = await PersistenceTests.SubmitAsync(plain, deployment.Id, target.Id, "secret-granted-key");
+        Assert.Equal(HttpStatusCode.Accepted, first.StatusCode);
+        var job = (await first.Content.ReadFromJsonAsync<JobResponse>())!;
+        await using (var db = fixture.CreateDb())
+            await db.Jobs.Where(item => item.Id == job.Id)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.Status, Domain.JobStatus.Failed));
+
+        using var revoked = Client(subject, options => options.RevokedVaultReferences = [reference]);
+        using var denied = await PersistenceTests.SubmitAsync(revoked, deployment.Id, target.Id, "secret-after-revoke");
+        Assert.Equal(HttpStatusCode.Conflict, denied.StatusCode);
+        var body = await denied.Content.ReadAsStringAsync();
+        Assert.Equal("reference_access_denied", JsonDocument.Parse(body).RootElement.GetProperty("code").GetString());
+        Assert.DoesNotContain(reference, body);
+        using var replay = await PersistenceTests.SubmitAsync(revoked, deployment.Id, target.Id, "secret-granted-key");
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Equal(job.Id, (await replay.Content.ReadFromJsonAsync<JobResponse>())!.Id);
+    }
+
+    [DatabaseFact]
     public async Task Revoked_dns_zone_blocks_new_jobs_but_a_replay_still_returns_the_original_job()
     {
         var subject = Unique("access-revoke");

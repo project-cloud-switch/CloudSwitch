@@ -3,7 +3,9 @@ sha=os.environ["SHA"]
 ip=os.environ["DEPLOY_IP"]
 vm=os.environ["DEPLOY_VM_ID"]
 token=os.environ["YC_IAM_TOKEN"]
-url="http://"+ip
+url = ("https://cloudswitch.vetoshkin.com"
+       if os.environ.get("VERIFY_DASHBOARD") == "true" else "http://" + ip)
+print("Checking deployment at", url, flush=True)
 serial="https://compute.api.cloud.yandex.net/compute/v1/instances/"+vm+":serialPortOutput?port=1"
 last=""
 last_probe=""
@@ -39,7 +41,7 @@ for i in range(120):
                     else:
                         raise ValueError("rollout marker missing")
     except Exception as error:
-        detail = ("HTTP "+str(error.code)) if isinstance(error,urllib.error.HTTPError) else type(error).__name__
+        detail = ("HTTP "+str(error.code)) if isinstance(error,urllib.error.HTTPError) else str(error) if isinstance(error,(ValueError,urllib.error.URLError)) else type(error).__name__
         state = probe+": "+detail
         if state!=last_probe or i%6==0:
             print("Readiness probe:",state,flush=True)

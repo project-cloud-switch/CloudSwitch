@@ -159,6 +159,7 @@ public sealed class MigrationOrchestratorTests
             Assert.Equal(request.JobId, execution.JobId);
             Assert.Equal(request.DeploymentId, execution.DeploymentId);
             Assert.Equal(request.UserId, execution.UserId);
+            Assert.False(string.IsNullOrWhiteSpace(execution.WorkerId));
             Assert.Equal(1, execution.FencingToken);
             Assert.False(string.IsNullOrWhiteSpace(execution.StateFingerprint));
             Assert.Same(request.Specification, execution.Specification);

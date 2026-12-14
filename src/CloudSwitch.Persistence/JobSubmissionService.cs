@@ -150,6 +150,9 @@ public sealed class JobSubmissionService(
         jobs.Add(job);
         database.TrafficGuards.Add(TrafficGuard.Create(deployment.Id, deployment.Definition.Traffic.Driver,
             deployment.Definition.Traffic.ZoneReference, recordName, job.Id, now));
+        using var activity = CloudSwitch.Persistence.Diagnostics.CloudSwitchTelemetry.ActivitySource.StartActivity("DeploymentRequested.Publish");
+        activity?.SetTag("cloudswitch.job_id", job.Id);
+        activity?.SetTag("cloudswitch.correlation_id", request.CorrelationId);
         await publisher.Publish(request, publish =>
         {
             publish.MessageId = request.EventId;

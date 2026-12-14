@@ -38,4 +38,13 @@ public sealed class AccessOptionsValidatorTests
         Assert.False(Valid(Grant("example.test")));
         Assert.False(Valid(Grant("*.example.test", A)));
     }
+
+    [Fact]
+    public void Revocations_require_canonical_vault_references()
+    {
+        var valid = new AccessOptions { RevokedVaultReferences = [$"vault://users/{A:D}/app#key"] };
+        Assert.True(new AccessOptionsValidator().Validate(null, valid).Succeeded);
+        valid.RevokedVaultReferences.Add($"vault://users/{A:D}/../other#key");
+        Assert.False(new AccessOptionsValidator().Validate(null, valid).Succeeded);
+    }
 }
