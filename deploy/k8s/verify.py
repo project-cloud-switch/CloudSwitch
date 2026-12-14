@@ -37,12 +37,13 @@ def verify_monitoring():
     for path in ("/prometheus/query", "/jaeger/", "/prometheus/api/v1/query?query=up", "/jaeger/api/services"):
         for signed in (False, True):
             result = subprocess.run(
-                ["curl", "-q", "-sS", "--max-time", "10", "-H", "@-", "-w", "\n%{http_code}", url + path],
+                ["curl", "-q", "-sS", "--max-time", "10", "-H", "@-",
+                 "--user-agent", "CloudSwitch-Readiness/1.0 (+https://github.com/project-cloud-switch/CloudSwitch)", "-w", "\n%{http_code}", url + path],
                 input=("Authorization: Basic " + auth + "\n").encode() if signed else b"",
                 capture_output=True, timeout=15, check=True, env={"PATH": os.environ["PATH"]})
             body, _, code = result.stdout.rpartition(b"\n")
             if code != (b"200" if signed else b"401"):
-                raise ValueError(f"{path}: HTTP {code.decode()} signed={signed}")
+                raise SystemExit(f"{path}: HTTP {code.decode()} signed={signed}")
             if signed and "/api/" in path:
                 json.loads(body)
             elif signed and b"<html" not in body.lower():
