@@ -1,63 +1,67 @@
-import json, os, time, urllib.request, urllib.error
-sha=os.environ["SHA"]
-ip=os.environ["DEPLOY_IP"]
-vm=os.environ["DEPLOY_VM_ID"]
-token=os.environ["YC_IAM_TOKEN"]
+import json
+import os
+import subprocess
+import time
+import urllib.request
+import urllib.error
+
+sha = os.environ["SHA"]
+vm = os.environ["DEPLOY_VM_ID"]
+token = os.environ["YC_IAM_TOKEN"]
 url = ("https://cloudswitch.vetoshkin.com"
-       if os.environ.get("VERIFY_DASHBOARD") == "true" else "http://" + ip)
+       if os.environ.get("VERIFY_DASHBOARD") == "true" else "http://" + os.environ["DEPLOY_IP"])
+instance = "https://compute.api.cloud.yandex.net/compute/v1/instances/" + vm
+headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+
+
+def check(path, expected):
+    # Keep cloud credentials out of the public HTTP client.
+    result = subprocess.run(
+        ["curl", "-q", "--silent", "--show-error", "--max-time", "10",
+         "--user-agent", "CloudSwitch-Readiness/1.0 (+https://github.com/project-cloud-switch/CloudSwitch)",
+         "--write-out", "\\n%{http_code}", url + path],
+        capture_output=True, timeout=15, check=True,
+        env={"PATH": os.environ["PATH"]})
+    body, _, status = result.stdout.rpartition(b"\n")
+    if status != b"200":
+        raise ValueError(f"{path}: HTTP {status.decode()}")
+    if body.strip() != expected.encode():
+        raise ValueError(f"{path}: unexpected response")
+
+
+def rollout_complete():
+    req = urllib.request.Request(instance + ":serialPortOutput?port=1", headers=headers)
+    with urllib.request.urlopen(req, timeout=10) as output:
+        data = json.load(output).get("contents", "")
+    return "CLOUDSWITCH_ROLLOUT_OK " + sha in data
+
+
+def cleanup():
+    req = urllib.request.Request(instance + "/updateMetadata", headers=headers,
+                                 data=json.dumps({"delete": ["cloudswitch-release"]}).encode())
+    with urllib.request.urlopen(req, timeout=15):
+        print("Metadata cleanup requested", flush=True)
+
+
 print("Checking deployment at", url, flush=True)
-serial="https://compute.api.cloud.yandex.net/compute/v1/instances/"+vm+":serialPortOutput?port=1"
-last=""
-last_probe=""
-probe="release"
-for i in range(120):
+rolled_out = False
+deadline = time.monotonic() + 900
+while time.monotonic() < deadline:
     try:
-        probe="release"
-        with urllib.request.urlopen(url+"/release",timeout=5) as response:
-            current=response.read(100).decode().strip()
-        if current!=sha:
-            raise ValueError("release mismatch")
-        if current==sha:
-            probe="health/ready"
-            with urllib.request.urlopen(url+"/health/ready",timeout=5) as response:
-                if response.status==200:
-                    probe="serial rollout marker"
-                    req=urllib.request.Request(serial,headers={"Authorization":"Bearer "+token})
-                    with urllib.request.urlopen(req,timeout=10) as output:
-                        data=json.load(output).get("contents","")
-                    if "CLOUDSWITCH_ROLLOUT_OK "+sha in data:
-                        print("K3s deployments rolled out and HTTP readiness passed:",url,flush=True)
-                        with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
-                            f.write("K3s rollouts and API readiness verified: "+url+"/health/ready\n")
-                        # Remove deployment credentials from VM metadata after the node has consumed them.
-                        # The node retains Kubernetes Secrets; the IAM pull token expires normally.
-                        req=urllib.request.Request("https://compute.api.cloud.yandex.net/compute/v1/instances/"+vm+"/updateMetadata",data=json.dumps({"delete":["cloudswitch-release"]}).encode(),headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
-                        try:
-                            with urllib.request.urlopen(req,timeout=15) as result:
-                                print("Metadata cleanup requested",flush=True)
-                        except Exception:
-                            print("Warning: metadata cleanup not confirmed",flush=True)
-                        break
-                    else:
-                        raise ValueError("rollout marker missing")
-    except Exception as error:
-        detail = ("HTTP "+str(error.code)) if isinstance(error,urllib.error.HTTPError) else str(error) if isinstance(error,(ValueError,urllib.error.URLError)) else type(error).__name__
-        state = probe+": "+detail
-        if state!=last_probe or i%6==0:
-            print("Readiness probe:",state,flush=True)
-            last_probe=state
-    if i%6==0:
-        try:
-            req=urllib.request.Request(serial,headers={"Authorization":"Bearer "+token})
-            with urllib.request.urlopen(req,timeout=10) as output:
-                data=json.load(output).get("contents","")
-            markers=[line for line in data.splitlines() if line.startswith("CLOUDSWITCH_")]
-            state=markers[-1] if markers else "waiting for bootstrap"
-            if state!=last:
-                print("Node status:",state,flush=True)
-                last=state
-        except Exception:
-            pass
+        if not rolled_out:
+            if not rollout_complete():
+                raise ValueError("Waiting for K3s rollout " + sha)
+            cleanup()
+            rolled_out = True
+            print("Confirmed K3s rollout", sha, flush=True)
+        check("/release", sha)
+        check("/health/ready", "Healthy")
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            summary.write(f"K3s rollout {sha} and API readiness verified: {url}/health/ready\n")
+        print("Release and API readiness verified", flush=True)
+        break
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print("Readiness probe:", error, flush=True)
     time.sleep(10)
 else:
-    raise SystemExit("Node rollout/readiness not confirmed; last probe: "+(last_probe or "unknown")+"; inspect serial output and resource pressure")
+    raise SystemExit("Deployment verification timed out")
