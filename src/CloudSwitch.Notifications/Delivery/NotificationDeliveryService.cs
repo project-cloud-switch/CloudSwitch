@@ -42,7 +42,11 @@ public sealed class NotificationDeliveryService(CloudSwitchDbContext db, INotifi
     {
         var now = DateTimeOffset.UtcNow;
         if (await db.NotificationDeliveries.AsNoTracking().AnyAsync(item => item.EventId == eventId, cancellationToken))
+        {
+            // A prior attempt may have committed the receipt but failed during dispatch.
+            await DispatchAsync(kind, aggregateId, cancellationToken);
             return;
+        }
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         try
         {
@@ -55,7 +59,6 @@ public sealed class NotificationDeliveryService(CloudSwitchDbContext db, INotifi
         {
             await transaction.RollbackAsync(cancellationToken);
             db.ChangeTracker.Clear();
-            return;
         }
         await DispatchAsync(kind, aggregateId, cancellationToken);
     }

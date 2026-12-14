@@ -12,6 +12,31 @@ namespace CloudSwitch.Notifications.Tests;
 public sealed class NotificationDeliveryTests
 {
     [Fact]
+    public async Task Broker_redelivery_resumes_pending_send_without_restart()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CLOUDSWITCH_TEST_POSTGRES")))
+            return;
+        await using var fixture = new NotificationsPostgresFixture();
+        await fixture.InitializeAsync();
+        var sender = new RecordingSender { Exception = new InvalidOperationException("Transient send failure") };
+        var first = Job(1);
+        await using (var db = fixture.CreateDb())
+        {
+            var service = new NotificationDeliveryService(db, sender);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.AcceptAsync(first, CancellationToken.None));
+        }
+
+        await using var retryDb = fixture.CreateDb();
+        var retry = new NotificationDeliveryService(retryDb, sender);
+        await retry.AcceptAsync(first, CancellationToken.None);
+        await retry.AcceptAsync(first, CancellationToken.None);
+
+        Assert.Equal(2, sender.Updates.Count);
+        Assert.Equal(Domain.NotificationDeliveryState.Sent, (await retryDb.NotificationDeliveries.SingleAsync()).State);
+        Assert.Equal(1, (await retryDb.NotificationCursors.SingleAsync()).LastSequence);
+    }
+
+    [Fact]
     public async Task Out_of_order_duplicates_and_restart_preserve_per_job_sequence()
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CLOUDSWITCH_TEST_POSTGRES")))
