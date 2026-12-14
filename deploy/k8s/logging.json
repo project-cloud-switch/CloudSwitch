@@ -1,0 +1,273 @@
+[
+  {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "metadata": {
+      "name": "kibana",
+      "namespace": "cloudswitch"
+    },
+    "data": {
+      "collect.py": "import datetime, glob, json, os, time, urllib.request, urllib.error\nes = \"http://127.0.0.1:9200/cloudswitch-logs\"\nkb = \"http://127.0.0.1:5601/kibana/api/data_views/data_view\"\ndef request(url, data, method=\"POST\"):\n    req = urllib.request.Request(url, json.dumps(data).encode(), method=method,\n        headers={\"Content-Type\":\"application/json\",\"kbn-xsrf\":\"setup\"})\n    with urllib.request.urlopen(req,timeout=10) as r:\n        return json.load(r)\ndef setup():\n    try:\n        request(es, {\"settings\":{\"number_of_replicas\":0,\"number_of_shards\":1},\n            \"mappings\":{\"properties\":{\"@timestamp\":{\"type\":\"date\"},\"service\":{\"type\":\"keyword\"},\n            \"traceId\":{\"type\":\"keyword\"},\"correlationId\":{\"type\":\"keyword\"},\"level\":{\"type\":\"keyword\"}}}}, \"PUT\")\n    except urllib.error.HTTPError as e:\n        if e.code != 400 or b\"resource_already_exists_exception\" not in e.read(): raise\noffsets = {}\ndef collect():\n    for service in (\"api\",\"worker\",\"notifications\"):\n        for path in glob.glob(\"/pods/cloudswitch_\"+service+\"-*/\"+service+\"/*.log\"):\n            stat = os.stat(path)\n            key = (path, stat.st_ino)\n            start = offsets.get(key, max(0, stat.st_size-131072))\n            with open(path,\"rb\") as stream:\n                stream.seek(start if start <= stat.st_size else 0)\n                for raw in stream:\n                    try:\n                        item = json.loads(raw.split(b\" \",3)[3])\n                        event = {\"@timestamp\":item[\"timestamp\"],\"service\":service}\n                        for name in (\"level\",\"traceId\",\"spanId\",\"correlationId\",\"errorCategory\",\"StatusCode\",\"RequestMethod\",\"RequestPath\",\"ElapsedMilliseconds\"):\n                            if name in item: event[name] = str(item[name]).strip('\"').split(\"?\")[0][:300]\n                        if \"RequestPath\" in event:\n                            event[\"message\"] = \" \".join(event.get(x,\"\") for x in (\"RequestMethod\",\"RequestPath\",\"StatusCode\")).strip()\n                        else:\n                            event[\"message\"] = item.get(\"SourceContext\",\"Application\").strip('\"')\n                    except (IndexError,ValueError,TypeError,KeyError,AttributeError):\n                        offsets[key] = stream.tell()\n                        continue\n                    request(es+\"/_doc/\"+str(stat.st_ino)+\"-\"+str(stream.tell()),event,\"PUT\")\n                    offsets[key] = stream.tell()\nready = False\nexpiry = 0\nwhile True:\n    try:\n        if not ready:\n            setup()\n            request(kb,{\"data_view\":{\"id\":\"cloudswitch-logs\",\"title\":\"cloudswitch-logs*\",\"timeFieldName\":\"@timestamp\"},\"override\":True})\n            ready = True\n        if time.time() >= expiry:\n            request(es+\"/_delete_by_query?conflicts=proceed\",{\"query\":{\"range\":{\"@timestamp\":{\"lt\":\"now-1h\"}}}})\n            expiry = time.time()+120\n        collect()\n        if request(es+\"/_count\",{})[\"count\"] > 0:\n            open(\"/state/ready\",\"w\").close()\n    except Exception as e:\n        print(type(e).__name__,getattr(e,\"code\",\"\"),flush=True)\n    time.sleep(5)\n"
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "metadata": {
+      "name": "kibana",
+      "namespace": "cloudswitch"
+    },
+    "spec": {
+      "selector": {
+        "app": "kibana"
+      },
+      "ports": [
+        {
+          "port": 5601,
+          "targetPort": 5601
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+      "name": "kibana",
+      "namespace": "cloudswitch"
+    },
+    "spec": {
+      "replicas": 1,
+      "strategy": {
+        "type": "Recreate"
+      },
+      "selector": {
+        "matchLabels": {
+          "app": "kibana"
+        }
+      },
+      "template": {
+        "metadata": {
+          "labels": {
+            "app": "kibana"
+          }
+        },
+        "spec": {
+          "automountServiceAccountToken": false,
+          "containers": [
+            {
+              "name": "elasticsearch",
+              "image": "docker.elastic.co/elasticsearch/elasticsearch:8.19.2",
+              "env": [
+                {
+                  "name": "discovery.type",
+                  "value": "single-node"
+                },
+                {
+                  "name": "xpack.security.enabled",
+                  "value": "false"
+                },
+                {
+                  "name": "network.host",
+                  "value": "127.0.0.1"
+                },
+                {
+                  "name": "node.store.allow_mmap",
+                  "value": "false"
+                },
+                {
+                  "name": "ingest.geoip.downloader.enabled",
+                  "value": "false"
+                },
+                {
+                  "name": "ES_JAVA_OPTS",
+                  "value": "-Xms512m -Xmx512m"
+                }
+              ],
+              "resources": {
+                "requests": {
+                  "memory": "640Mi"
+                },
+                "limits": {
+                  "memory": "1600Mi"
+                }
+              },
+              "volumeMounts": [
+                {
+                  "name": "data",
+                  "mountPath": "/usr/share/elasticsearch/data",
+                  "readOnly": false
+                }
+              ]
+            },
+            {
+              "name": "kibana",
+              "image": "docker.elastic.co/kibana/kibana:8.19.2",
+              "env": [
+                {
+                  "name": "ELASTICSEARCH_HOSTS",
+                  "value": "http://127.0.0.1:9200"
+                },
+                {
+                  "name": "SERVER_BASEPATH",
+                  "value": "/kibana"
+                },
+                {
+                  "name": "SERVER_REWRITEBASEPATH",
+                  "value": "true"
+                },
+                {
+                  "name": "SERVER_PUBLICBASEURL",
+                  "value": "https://cloudswitch.vetoshkin.com/kibana"
+                },
+                {
+                  "name": "TELEMETRY_ENABLED",
+                  "value": "false"
+                },
+                {
+                  "name": "XPACK_REPORTING_ENABLED",
+                  "value": "false"
+                },
+                {
+                  "name": "NODE_OPTIONS",
+                  "value": "--max-old-space-size=768"
+                }
+              ],
+              "resources": {
+                "requests": {
+                  "memory": "512Mi"
+                },
+                "limits": {
+                  "memory": "1300Mi"
+                }
+              },
+              "readinessProbe": {
+                "httpGet": {
+                  "path": "/kibana/api/status",
+                  "port": 5601
+                },
+                "periodSeconds": 10,
+                "timeoutSeconds": 5
+              }
+            },
+            {
+              "name": "collector",
+              "image": "python:3.12-alpine",
+              "command": [
+                "python3",
+                "-B",
+                "/setup/collect.py"
+              ],
+              "volumeMounts": [
+                {
+                  "name": "pods",
+                  "mountPath": "/pods",
+                  "readOnly": true
+                },
+                {
+                  "name": "setup",
+                  "mountPath": "/setup",
+                  "readOnly": true
+                },
+                {
+                  "name": "state",
+                  "mountPath": "/state"
+                }
+              ],
+              "securityContext": {
+                "allowPrivilegeEscalation": false,
+                "readOnlyRootFilesystem": true,
+                "capabilities": {
+                  "drop": [
+                    "ALL"
+                  ]
+                }
+              },
+              "resources": {
+                "requests": {
+                  "memory": "24Mi"
+                },
+                "limits": {
+                  "memory": "96Mi"
+                }
+              },
+              "readinessProbe": {
+                "exec": {
+                  "command": [
+                    "test",
+                    "-f",
+                    "/state/ready"
+                  ]
+                },
+                "periodSeconds": 10
+              }
+            }
+          ],
+          "volumes": [
+            {
+              "name": "pods",
+              "hostPath": {
+                "path": "/var/log/pods",
+                "type": "Directory"
+              }
+            },
+            {
+              "name": "setup",
+              "configMap": {
+                "name": "kibana"
+              }
+            },
+            {
+              "name": "data",
+              "emptyDir": {
+                "medium": "Memory",
+                "sizeLimit": "768Mi"
+              }
+            },
+            {
+              "name": "state",
+              "emptyDir": {}
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "NetworkPolicy",
+    "metadata": {
+      "name": "kibana",
+      "namespace": "cloudswitch"
+    },
+    "spec": {
+      "podSelector": {
+        "matchLabels": {
+          "app": "kibana"
+        }
+      },
+      "policyTypes": [
+        "Ingress"
+      ],
+      "ingress": [
+        {
+          "from": [
+            {
+              "podSelector": {
+                "matchLabels": {
+                  "app": "dashboard"
+                }
+              }
+            }
+          ],
+          "ports": [
+            {
+              "protocol": "TCP",
+              "port": 5601
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

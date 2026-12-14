@@ -34,7 +34,7 @@ def verify_monitoring():
     if os.environ.get("VERIFY_DASHBOARD") != "true":
         return
     auth = base64.b64encode(("demo:" + os.environ["CLOUDSWITCH_WEB_PASSWORD"]).encode()).decode()
-    for path in ("/prometheus/query", "/jaeger/", "/prometheus/api/v1/query?query=up", "/jaeger/api/services"):
+    for path in ("/prometheus/query", "/jaeger/", "/prometheus/api/v1/query?query=up", "/jaeger/api/services", "/kibana/app/discover", "/kibana/api/data_views/data_view/cloudswitch-logs"):
         for signed in (False, True):
             result = subprocess.run(
                 ["curl", "-q", "-sS", "--max-time", "10", "-H", "@-",
@@ -43,12 +43,12 @@ def verify_monitoring():
                 capture_output=True, timeout=15, check=True, env={"PATH": os.environ["PATH"]})
             body, _, code = result.stdout.rpartition(b"\n")
             if code != (b"200" if signed else b"401"):
-                raise SystemExit(f"{path}: HTTP {code.decode()} signed={signed}")
+                raise ValueError(f"{path}: HTTP {code.decode()} signed={signed}")
             if signed and "/api/" in path:
                 json.loads(body)
             elif signed and b"<html" not in body.lower():
                 raise ValueError(f"{path}: missing UI")
-    print("Both monitoring UIs and APIs passed authenticated and anonymous checks", flush=True)
+    print("All monitoring UIs and APIs passed authenticated and anonymous checks", flush=True)
 
 
 def rollout_complete():
