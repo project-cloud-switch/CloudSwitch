@@ -38,10 +38,16 @@ def verify_monitoring():
         for signed in (False, True):
             result = subprocess.run(
                 ["curl", "-q", "-sS", "--max-time", "10", "-H", "@-",
-                 "--user-agent", "CloudSwitch-Readiness/1.0 (+https://github.com/project-cloud-switch/CloudSwitch)", "-w", "\n%{http_code}", url + path],
+                 "--user-agent", "CloudSwitch-Readiness/1.0 (+https://github.com/project-cloud-switch/CloudSwitch)", "-w", "\n%header{content-security-policy}\n%{http_code}", url + path],
                 input=("Authorization: Basic " + auth + "\n").encode() if signed else b"",
                 capture_output=True, timeout=15, check=True, env={"PATH": os.environ["PATH"]})
             body, _, code = result.stdout.rpartition(b"\n")
+            body, _, policy = body.rpartition(b"\n")
+            if signed and path == "/kibana/app/discover" and code == b"200":
+                scripts = next((d.split() for d in policy.split(b";") if d.strip().startswith(b"script-src ")), [])
+                if not scripts or b"'unsafe-inline'" in scripts:
+                    raise ValueError("Kibana needs strict script-src")
+                print("Verified strict Kibana script policy", flush=True)
             if code != (b"200" if signed else b"401"):
                 raise ValueError(f"{path}: HTTP {code.decode()} signed={signed}")
             if signed and "/api/" in path:
