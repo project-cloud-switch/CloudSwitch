@@ -21,7 +21,7 @@ GRANT SELECT, INSERT, UPDATE ON "NotificationDeliveries", "NotificationCursors" 
 GRANT SELECT, INSERT ON "Users" TO cloudswitch_api, cloudswitch_notifications;
 GRANT UPDATE ("Username") ON "Users" TO cloudswitch_api, cloudswitch_notifications;
 GRANT SELECT, INSERT ON "Deployments", "Targets" TO cloudswitch_api;
-GRANT SELECT ON "TrafficGuards" TO cloudswitch_api;
+GRANT SELECT, INSERT ON "TrafficGuards" TO cloudswitch_api;
 GRANT SELECT, INSERT ON "TrafficRouteStates" TO cloudswitch_worker;
 GRANT UPDATE ("ObservedState", "FencingToken", "UpdatedAt") ON "TrafficRouteStates" TO cloudswitch_worker;
 GRANT SELECT, INSERT ON "TrafficGuards" TO cloudswitch_worker;

@@ -161,6 +161,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Validate cloud deployment with and without dashboard secrets
+        run: python3 scripts/verify_yc.py
       - name: Validate Compose
         run: docker compose config -q
       - name: Build API image
@@ -183,6 +185,7 @@ jobs:
         run: |
           docker compose ps -a
           docker compose logs --tail 35 migrations permissions api worker notifications keycloak rabbitmq
+          docker compose logs postgres | grep 'ERROR:' | tail -10 || true
   minikube:
     name: Minikube deployment
     runs-on: ubuntu-24.04
@@ -205,4 +208,6 @@ jobs:
         run: |
           kubectl -n cloudswitch get pods
           kubectl -n cloudswitch get events --sort-by=.lastTimestamp | tail -35
+          kubectl -n cloudswitch logs deployment/worker --tail=10 || true
+          kubectl -n cloudswitch logs deployment/notifications --tail=10 || true
           kubectl -n cloudswitch logs job/migrations --all-containers --tail=20 || true
