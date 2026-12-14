@@ -6,11 +6,11 @@ SUBNET = "fl89fuh904ocitb7dq2s"
 NAME = "cloudswitch-demo"
 COMPUTE = "https://compute.api.cloud.yandex.net/compute/v1"
 SHA = os.environ["SHA"]
-def call(url, body=None):
+def call(url, body=None, method=None):
     data = None if body is None else json.dumps(body).encode()
     for attempt in range(5 if body is None else 1):
         try:
-            req = urllib.request.Request(url, data=data, headers={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/json"})
+            req = urllib.request.Request(url, data=data, method=method, headers={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/json"})
             with urllib.request.urlopen(req,timeout=30) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
@@ -18,7 +18,7 @@ def call(url, body=None):
                 try:
                     message=json.loads(error.read()).get("message","")
                     # Only print known quota/validation errors from the provider, never request bodies.
-                    if "quota" in message.lower() or "limit" in message.lower() or "disk size" in message.lower():
+                    if method=="PATCH" or "quota" in message.lower() or "limit" in message.lower() or "disk size" in message.lower():
                         print("YC resource constraint:",message[:500],flush=True)
                 except Exception:
                     pass
@@ -53,6 +53,7 @@ config=resource("Secret","cloudswitch-config",type="Opaque",data={name:encode(os
 dockerconfig={"auths":{"cr.yandex":{"auth":encode("iam:"+TOKEN)}}}
 pull=resource("Secret","yc-registry",type="kubernetes.io/dockerconfigjson",data={".dockerconfigjson":encode(json.dumps(dockerconfig))})
 assets={name:(Path("deploy/frontend")/name).read_text() for name in ("index.html","style.css","app.js","gateway.py")}
+manifest["items"].extend(json.loads(Path("deploy/k8s/logging.json").read_text()))
 manifest["items"]=[config,pull,resource("ConfigMap","dashboard",data=assets)]+manifest["items"]
 tunnel=os.environ.get("CF_TUNNEL_TOKEN","")
 password=os.environ.get("CLOUDSWITCH_WEB_PASSWORD","")
@@ -77,8 +78,36 @@ if matches:
     vm=matches[0]
     if vm.get("labels",{}).get("cloudswitch")!="k3s":
         raise SystemExit("Existing instance is not tagged as this K3s deployment; refusing to replace it")
+    if vm.get("status") == "STOPPED" and os.getenv("RESIZE_DEMO") == "true":
+        wait(call(COMPUTE+"/instances/"+vm["id"]+":start", {}))
+        vm=call(COMPUTE+"/instances/"+vm["id"])
     if vm.get("status")!="RUNNING":
         raise SystemExit("K3s instance is not running; inspect it before changes")
+    endpoint = COMPUTE + "/instances/" + vm["id"]
+    resources = vm.get("resources", {})
+    if int(resources.get("memory", 0)) == 4 * 1024**3 and os.getenv("RESIZE_DEMO") == "true":
+        if int(resources["cores"]) != 2 or int(resources["coreFraction"]) != 20:
+            raise SystemExit("Unexpected VM configuration")
+        print("Resizing demo VM to 8 GiB", flush=True)
+        wait(call(endpoint + ":stop", {}))
+        try:
+            for mask in ("resourcesSpec", "resourcesSpec.memory", "resources_spec.memory"):
+                print("Updating RAM using", mask, flush=True)
+                try:
+                    op = call(endpoint, {"updateMask":mask, "resourcesSpec":{
+                        "cores":"2", "coreFraction":"20", "memory":str(8 * 1024**3)}}, method="PATCH")
+                except SystemExit as error:
+                    if str(error) != "YC API HTTP 400":
+                        raise
+                    continue
+                wait(op)
+                if int(call(endpoint)["resources"]["memory"]) == 8 * 1024**3:
+                    break
+        finally:
+            wait(call(endpoint + ":start", {}))
+        if int(call(endpoint)["resources"]["memory"]) != 8 * 1024**3:
+            raise SystemExit("Resize not confirmed")
+        print("8 GiB VM running", flush=True)
     wait(call(COMPUTE+"/instances/"+vm["id"]+"/updateMetadata",{"upsert":{"cloudswitch-release":payload}}))
     print("Updated release on existing VM",vm["id"],flush=True)
 else:

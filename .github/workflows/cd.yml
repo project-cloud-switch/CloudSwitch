@@ -59,6 +59,7 @@ jobs:
           docker logout cr.yandex
       - name: Provision or update K3s node
         env:
+          RESIZE_DEMO: "true"
           CF_TUNNEL_TOKEN: ${{ secrets.CF_TUNNEL_TOKEN }}
           CLOUDSWITCH_WEB_PASSWORD: ${{ secrets.CLOUDSWITCH_WEB_PASSWORD }}
         run: python3 deploy/k8s/provision.py

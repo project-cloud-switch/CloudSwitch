@@ -53,7 +53,7 @@ class Handler(BaseHTTPRequestHandler):
         if getattr(self, "monitoring", False):
             if status == 401:
                 self.send_header("WWW-Authenticate", 'Basic realm="CloudSwitch monitoring", charset="UTF-8"')
-            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'")
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'")
         else:
             self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         self.send_header("Content-Length",str(len(body)))
@@ -106,18 +106,28 @@ class Handler(BaseHTTPRequestHandler):
     def monitor(self):
         path = self.path.partition("?")[0]
         prefix = path.split("/", 2)[1]
-        targets = {"prometheus": ("prometheus", 9090), "jaeger": ("jaeger", 16686)}
+        targets = {"kibana": ("kibana", 5601), "prometheus": ("prometheus", 9090), "jaeger": ("jaeger", 16686)}
         if prefix not in targets:
             return False
         self.monitoring = True
         if not self.authorized():
+            return True
+        kibana = prefix == "kibana"
+        if kibana and path in ("/kibana", "/kibana/"):
+            self.send_response(302)
+            self.send_header("Location", "/kibana/app/discover")
+            self.end_headers()
             return True
         if path in ("/prometheus", "/jaeger", "/prometheus/"):
             self.send_response(302)
             self.send_header("Location", "/prometheus/query" if prefix == "prometheus" else "/jaeger/")
             self.end_headers()
             return True
-        if self.command == "POST":
+        if kibana and self.command == "POST":
+            if self.headers.get("Origin") != ORIGIN or not path.startswith(("/kibana/internal/", "/kibana/api/")):
+                self.reply(403, {"error":"Invalid request"})
+                return True
+        elif self.command == "POST":
             if (path not in ("/prometheus/api/v1/query", "/prometheus/api/v1/query_range",
                              "/prometheus/api/v1/series", "/prometheus/api/v1/labels")
                     or self.headers.get("Origin") != ORIGIN
@@ -127,16 +137,26 @@ class Handler(BaseHTTPRequestHandler):
         connection = http.client.HTTPConnection(*targets[prefix], timeout=20)
         try:
             headers = {"Accept": self.headers.get("Accept", "*/*")}
+            if kibana:
+                for key in ("kbn-xsrf", "kbn-version", "elastic-api-version", "x-elastic-internal-origin", "kbn-system-request", "kbn-context", "kbn-build-number"):
+                    if key in self.headers:
+                        headers[key] = self.headers[key]
             body = None
             if self.command == "POST":
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 131072:
+                if not 0 <= size <= 2097152:
                     raise ValueError()
                 body = self.rfile.read(size)
-                headers["Content-Type"] = "application/x-www-form-urlencoded"
+                headers["Content-Type"] = self.headers.get_content_type()
             connection.request(self.command, self.path, body, headers)
             result = connection.getresponse()
             data = result.read(16 * 1024 * 1024 + 1)
+            location = result.getheader("Location", "")
+            if kibana and 300 <= result.status < 400 and location.startswith("/kibana/"):
+                self.send_response(result.status)
+                self.send_header("Location", location)
+                self.end_headers()
+                return True
             if len(data) > 16 * 1024 * 1024 or 300 <= result.status < 400:
                 raise ValueError()
             self.reply(result.status, data, result.getheader("Content-Type", "application/octet-stream"))
