@@ -7,9 +7,13 @@ namespace CloudSwitch.Notifications.Subscriptions;
 [Authorize]
 public sealed class UpdatesHub(ICurrentAccount accounts, ISubscriptionAuthorizer authorizer) : Hub
 {
+    // Long polling can dispatch hub callbacks outside the original HTTP request.
+    private System.Security.Claims.ClaimsPrincipal Caller =>
+        Context.User ?? throw new HubException("An authenticated caller is required.");
+
     public override async Task OnConnectedAsync()
     {
-        var account = await accounts.GetAsync(Context.ConnectionAborted);
+        var account = await accounts.GetAsync(Context.ConnectionAborted, Caller);
         await Groups.AddToGroupAsync(Context.ConnectionId, UserGroup(account.Id), Context.ConnectionAborted);
         await base.OnConnectedAsync();
     }
@@ -28,7 +32,7 @@ public sealed class UpdatesHub(ICurrentAccount accounts, ISubscriptionAuthorizer
 
     public async Task SubscribeDeployment(Guid deploymentId)
     {
-        var account = await accounts.GetAsync(Context.ConnectionAborted);
+        var account = await accounts.GetAsync(Context.ConnectionAborted, Caller);
         if (!await authorizer.OwnsDeploymentAsync(deploymentId, account.Id, Context.ConnectionAborted))
             throw new HubException("Deployment subscription is not permitted.");
         await Groups.AddToGroupAsync(Context.ConnectionId, DeploymentGroup(deploymentId), Context.ConnectionAborted);
@@ -39,7 +43,7 @@ public sealed class UpdatesHub(ICurrentAccount accounts, ISubscriptionAuthorizer
 
     public async Task SubscribeJob(Guid jobId)
     {
-        var account = await accounts.GetAsync(Context.ConnectionAborted);
+        var account = await accounts.GetAsync(Context.ConnectionAborted, Caller);
         if (!await authorizer.OwnsJobAsync(jobId, account.Id, Context.ConnectionAborted))
             throw new HubException("Job subscription is not permitted.");
         await Groups.AddToGroupAsync(Context.ConnectionId, JobGroup(jobId), Context.ConnectionAborted);
@@ -50,7 +54,7 @@ public sealed class UpdatesHub(ICurrentAccount accounts, ISubscriptionAuthorizer
 
     private async Task<Guid> RequireUserAsync(Guid userId, CancellationToken cancellationToken)
     {
-        var account = await accounts.GetAsync(cancellationToken);
+        var account = await accounts.GetAsync(cancellationToken, Caller);
         return userId == account.Id ? userId : throw new HubException("User subscription is not permitted.");
     }
 

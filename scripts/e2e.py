@@ -55,6 +55,8 @@ try:
             if not record:
                 continue
             message = json.loads(record)
+            if message.get("type") == 7:
+                raise RuntimeError(message.get("error", "Hub closed"))
             if message.get("target") != "notification":
                 continue
             update = message["arguments"][0]
@@ -79,4 +81,8 @@ try:
                 raise RuntimeError(update.get("errorCode"))
     raise TimeoutError("No successful SignalR result")
 finally:
-    call(connection, method="DELETE")
+    try:
+        call(connection, method="DELETE")
+    except error.HTTPError as exc:
+        if exc.code != 404:
+            raise
