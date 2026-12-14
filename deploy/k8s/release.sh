@@ -23,7 +23,7 @@ if ! k3s kubectl apply --server-side -f "$work/manifest.json" >/dev/null 2>"$wor
   echo "CLOUDSWITCH_APPLY_FAILED $sha" >/dev/ttyS0
   exit 1
 fi
-for app in postgres rabbitmq keycloak api worker demo; do
+for app in postgres rabbitmq keycloak api worker notifications prometheus jaeger demo; do
   if ! k3s kubectl -n cloudswitch rollout status deployment/"$app" --timeout=360s >/dev/null 2>&1; then
     echo "CLOUDSWITCH_ROLLOUT_FAILED $sha $app" >/dev/ttyS0
     k3s kubectl -n cloudswitch get pods -o wide >/dev/ttyS0

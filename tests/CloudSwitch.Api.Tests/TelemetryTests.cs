@@ -17,6 +17,7 @@ public sealed class TelemetryTests
             new InvalidOperationException($"password={secret}"),
             new MessageTemplate([new TextToken("Authorization: Bearer " + secret)]), []);
         using var activity = new Activity("telemetry-test").Start();
+        activity.SetTag("cloudswitch.correlation_id", "synthetic-correlation");
         using var writer = new StringWriter();
         new SafeJsonFormatter().Format(logEvent, writer);
         var body = writer.ToString();
@@ -24,6 +25,7 @@ public sealed class TelemetryTests
 
         Assert.DoesNotContain(secret, body);
         Assert.Equal(Activity.Current!.TraceId.ToString(), json.GetProperty("traceId").GetString());
+        Assert.Equal("synthetic-correlation", json.GetProperty("correlationId").GetString());
         Assert.Equal("internal_error", json.GetProperty("errorCategory").GetString());
         Assert.False(string.IsNullOrWhiteSpace(json.GetProperty("message").GetString()));
     }

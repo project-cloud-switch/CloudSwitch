@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "$YC_IAM_TOKEN" | docker login cr.yandex -u iam --password-stdin
-          for service in Api Worker; do
+          for service in Api Worker Notifications; do
             tag="$IMAGE_PREFIX-${service,,}:$SHA"
             docker build --build-arg SERVICE="$service" -t "$tag" .
             docker push "$tag"

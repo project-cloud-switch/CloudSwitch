@@ -313,7 +313,13 @@
         "ports": [
           {
             "port": 5672,
-            "targetPort": 5672
+            "targetPort": 5672,
+            "name": "amqp"
+          },
+          {
+            "name": "management",
+            "port": 15672,
+            "targetPort": 15672
           }
         ]
       }
@@ -566,6 +572,14 @@
                   {
                     "name": "Authentication__RequireHttpsMetadata",
                     "value": "false"
+                  },
+                  {
+                    "name": "OpenTelemetry__Endpoint",
+                    "value": "http://jaeger:4317"
+                  },
+                  {
+                    "name": "RabbitMq__ManagementUrl",
+                    "value": "http://rabbitmq:15672"
                   }
                 ],
                 "ports": [
@@ -686,6 +700,61 @@
                     ]
                   }
                 }
+              },
+              {
+                "name": "grant-notifications",
+                "image": "postgres:17-alpine",
+                "command": [
+                  "psql",
+                  "-h",
+                  "postgres",
+                  "-U",
+                  "cloudswitch",
+                  "-d",
+                  "cloudswitch",
+                  "-v",
+                  "ON_ERROR_STOP=1",
+                  "-1",
+                  "-f",
+                  "/setup/permissions.sql",
+                  "-f",
+                  "/setup/login.sql"
+                ],
+                "env": [
+                  {
+                    "name": "PGPASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "cloudswitch-config",
+                        "key": "POSTGRES_PASSWORD"
+                      }
+                    }
+                  },
+                  {
+                    "name": "NOTIFICATIONS_PASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "cloudswitch-config",
+                        "key": "NOTIFICATIONS_PASSWORD"
+                      }
+                    }
+                  }
+                ],
+                "volumeMounts": [
+                  {
+                    "name": "db-grants",
+                    "mountPath": "/setup",
+                    "readOnly": true
+                  }
+                ]
+              }
+            ],
+            "volumes": [
+              {
+                "name": "db-grants",
+                "configMap": {
+                  "name": "db-grants"
+                }
               }
             ]
           }
@@ -791,6 +860,18 @@
                   {
                     "name": "Worker__Simulation",
                     "value": "true"
+                  },
+                  {
+                    "name": "ASPNETCORE_URLS",
+                    "value": "http://0.0.0.0:80"
+                  },
+                  {
+                    "name": "OpenTelemetry__Endpoint",
+                    "value": "http://jaeger:4317"
+                  },
+                  {
+                    "name": "RabbitMq__ManagementUrl",
+                    "value": "http://rabbitmq:15672"
                   }
                 ],
                 "resources": {
@@ -808,6 +889,38 @@
                       "NET_RAW"
                     ]
                   }
+                },
+                "ports": [
+                  {
+                    "containerPort": 80
+                  }
+                ],
+                "startupProbe": {
+                  "httpGet": {
+                    "path": "/health/live",
+                    "port": 80
+                  },
+                  "periodSeconds": 5,
+                  "timeoutSeconds": 3,
+                  "failureThreshold": 60
+                },
+                "readinessProbe": {
+                  "httpGet": {
+                    "path": "/health/ready",
+                    "port": 80
+                  },
+                  "periodSeconds": 5,
+                  "timeoutSeconds": 3,
+                  "failureThreshold": 12
+                },
+                "livenessProbe": {
+                  "httpGet": {
+                    "path": "/health/live",
+                    "port": 80
+                  },
+                  "periodSeconds": 5,
+                  "timeoutSeconds": 3,
+                  "failureThreshold": 12
                 }
               }
             ]
@@ -937,6 +1050,17 @@
                   ]
                 }
               }
+            ],
+            "initContainers": [
+              {
+                "name": "check-services",
+                "image": "nginx:alpine",
+                "command": [
+                  "sh",
+                  "-ec",
+                  "for i in $(seq 1 90); do\n  if wget -qO- http://notifications/health/ready && wget -qO- http://worker/health/ready && wget -qO- http://prometheus:9090/-/ready && wget -qO- http://jaeger:16686/ >/dev/null; then exit 0; fi\n  sleep 3\ndone\nexit 1"
+                ]
+              }
             ]
           }
         }
@@ -987,6 +1111,389 @@
             ]
           }
         ]
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "notifications",
+        "namespace": "cloudswitch"
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "minReadySeconds": 5,
+        "selector": {
+          "matchLabels": {
+            "app": "notifications"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "notifications"
+            },
+            "annotations": {
+              "cloudswitch/release": "__SHA__"
+            }
+          },
+          "spec": {
+            "imagePullSecrets": [
+              {
+                "name": "yc-registry"
+              }
+            ],
+            "automountServiceAccountToken": false,
+            "containers": [
+              {
+                "name": "notifications",
+                "image": "__IMAGE_PREFIX__-notifications:__SHA__",
+                "imagePullPolicy": "IfNotPresent",
+                "env": [
+                  {
+                    "name": "POSTGRES_PASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "cloudswitch-config",
+                        "key": "NOTIFICATIONS_PASSWORD"
+                      }
+                    }
+                  },
+                  {
+                    "name": "ConnectionStrings__Postgres",
+                    "value": "Host=postgres;Port=5432;Database=cloudswitch;Username=cloudswitch_notifications_login;Password=$(POSTGRES_PASSWORD)"
+                  },
+                  {
+                    "name": "RabbitMq__Host",
+                    "value": "rabbitmq"
+                  },
+                  {
+                    "name": "RabbitMq__Username",
+                    "value": "cloudswitch"
+                  },
+                  {
+                    "name": "RabbitMq__Password",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "cloudswitch-config",
+                        "key": "RABBITMQ_PASSWORD"
+                      }
+                    }
+                  },
+                  {
+                    "name": "ASPNETCORE_ENVIRONMENT",
+                    "value": "Development"
+                  },
+                  {
+                    "name": "ASPNETCORE_URLS",
+                    "value": "http://0.0.0.0:80"
+                  },
+                  {
+                    "name": "Authentication__Authority",
+                    "value": "http://keycloak:8080/realms/cloudswitch"
+                  },
+                  {
+                    "name": "Authentication__RequireHttpsMetadata",
+                    "value": "false"
+                  },
+                  {
+                    "name": "OpenTelemetry__Endpoint",
+                    "value": "http://jaeger:4317"
+                  },
+                  {
+                    "name": "RabbitMq__ManagementUrl",
+                    "value": "http://rabbitmq:15672"
+                  }
+                ],
+                "ports": [
+                  {
+                    "containerPort": 80
+                  }
+                ],
+                "readinessProbe": {
+                  "httpGet": {
+                    "path": "/health/ready",
+                    "port": 80
+                  },
+                  "periodSeconds": 5,
+                  "timeoutSeconds": 3,
+                  "failureThreshold": 12
+                },
+                "livenessProbe": {
+                  "httpGet": {
+                    "path": "/health/live",
+                    "port": 80
+                  },
+                  "periodSeconds": 5,
+                  "timeoutSeconds": 3,
+                  "failureThreshold": 12
+                },
+                "startupProbe": {
+                  "httpGet": {
+                    "path": "/health/live",
+                    "port": 80
+                  },
+                  "periodSeconds": 5,
+                  "timeoutSeconds": 3,
+                  "failureThreshold": 60
+                },
+                "resources": {
+                  "requests": {
+                    "memory": "64Mi"
+                  },
+                  "limits": {
+                    "memory": "256Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "drop": [
+                      "NET_RAW"
+                    ]
+                  }
+                },
+                "args": [
+                  "CloudSwitch.Notifications.dll"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "notifications",
+        "namespace": "cloudswitch"
+      },
+      "spec": {
+        "selector": {
+          "app": "notifications"
+        },
+        "ports": [
+          {
+            "name": "tcp-80",
+            "port": 80,
+            "targetPort": 80
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "worker",
+        "namespace": "cloudswitch"
+      },
+      "spec": {
+        "selector": {
+          "app": "worker"
+        },
+        "ports": [
+          {
+            "name": "tcp-80",
+            "port": 80,
+            "targetPort": 80
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "jaeger",
+        "namespace": "cloudswitch"
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "minReadySeconds": 5,
+        "selector": {
+          "matchLabels": {
+            "app": "jaeger"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "jaeger"
+            },
+            "annotations": {
+              "cloudswitch/release": "__SHA__"
+            }
+          },
+          "spec": {
+            "imagePullSecrets": [
+              {
+                "name": "yc-registry"
+              }
+            ],
+            "automountServiceAccountToken": false,
+            "containers": [
+              {
+                "name": "jaeger",
+                "image": "jaegertracing/all-in-one:1.65.0",
+                "resources": {
+                  "requests": {
+                    "memory": "48Mi"
+                  },
+                  "limits": {
+                    "memory": "192Mi"
+                  }
+                },
+                "env": [
+                  {
+                    "name": "MEMORY_MAX_TRACES",
+                    "value": "500"
+                  },
+                  {
+                    "name": "GOMEMLIMIT",
+                    "value": "140MiB"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "jaeger",
+        "namespace": "cloudswitch"
+      },
+      "spec": {
+        "selector": {
+          "app": "jaeger"
+        },
+        "ports": [
+          {
+            "name": "tcp-16686",
+            "port": 16686,
+            "targetPort": 16686
+          },
+          {
+            "name": "tcp-4317",
+            "port": 4317,
+            "targetPort": 4317
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "prometheus",
+        "namespace": "cloudswitch"
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "minReadySeconds": 5,
+        "selector": {
+          "matchLabels": {
+            "app": "prometheus"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "prometheus"
+            },
+            "annotations": {
+              "cloudswitch/release": "__SHA__"
+            }
+          },
+          "spec": {
+            "imagePullSecrets": [
+              {
+                "name": "yc-registry"
+              }
+            ],
+            "automountServiceAccountToken": false,
+            "containers": [
+              {
+                "name": "prometheus",
+                "image": "prom/prometheus:v3.5.0",
+                "resources": {
+                  "requests": {
+                    "memory": "48Mi"
+                  },
+                  "limits": {
+                    "memory": "192Mi"
+                  }
+                },
+                "volumeMounts": [
+                  {
+                    "name": "prometheus",
+                    "mountPath": "/etc/prometheus",
+                    "readOnly": true
+                  }
+                ],
+                "args": [
+                  "--config.file=/etc/prometheus/prometheus.yml",
+                  "--storage.tsdb.path=/prometheus",
+                  "--storage.tsdb.retention.time=2h",
+                  "--storage.tsdb.retention.size=100MB"
+                ]
+              }
+            ],
+            "volumes": [
+              {
+                "name": "prometheus",
+                "configMap": {
+                  "name": "prometheus"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "prometheus",
+        "namespace": "cloudswitch"
+      },
+      "spec": {
+        "selector": {
+          "app": "prometheus"
+        },
+        "ports": [
+          {
+            "name": "tcp-9090",
+            "port": 9090,
+            "targetPort": 9090
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "prometheus",
+        "namespace": "cloudswitch"
+      },
+      "data": {
+        "prometheus.yml": "global:\n  scrape_interval: 15s\nscrape_configs:\n  - job_name: cloudswitch\n    metrics_path: /metrics\n    static_configs:\n      - targets:\n          - api:80\n          - worker:80\n          - notifications:80\n"
       }
     }
   ]

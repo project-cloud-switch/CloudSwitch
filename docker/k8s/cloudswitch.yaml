@@ -20,6 +20,7 @@ metadata:
   name: postgres
   namespace: cloudswitch
 spec:
+  serviceName: postgres
   replicas: 1
   selector:
     matchLabels:
@@ -78,6 +79,7 @@ metadata:
   name: rabbitmq
   namespace: cloudswitch
 spec:
+  serviceName: rabbitmq
   replicas: 1
   selector:
     matchLabels:
@@ -143,7 +145,11 @@ spec:
       containers:
         - name: keycloak
           image: quay.io/keycloak/keycloak:26.8.2
-          args: ["start-dev"]
+          args: ["start-dev", "--import-realm"]
+          volumeMounts:
+            - name: realm
+              mountPath: /opt/keycloak/data/import
+              readOnly: true
           env:
             - name: KC_BOOTSTRAP_ADMIN_USERNAME
               value: admin
@@ -161,6 +167,10 @@ spec:
               path: /health/ready
               port: 9000
             periodSeconds: 5
+      volumes:
+        - name: realm
+          secret:
+            secretName: cloudswitch-realm
 ---
 apiVersion: batch/v1
 kind: Job
@@ -171,11 +181,11 @@ spec:
   template:
     spec:
       restartPolicy: Never
-      containers:
+      initContainers:
         - name: migrations
           image: cloudswitch-api:latest
           imagePullPolicy: IfNotPresent
-          args: ["dotnet", "CloudSwitch.Api.dll", "--migrate"]
+          args: ["--migrate"]
           env:
             - name: ASPNETCORE_ENVIRONMENT
               value: Development
@@ -184,6 +194,20 @@ spec:
                 secretKeyRef:
                   name: cloudswitch-secrets
                   key: admin-postgres-connection
+      containers:
+        - name: permissions
+          image: postgres:17-alpine
+          command: ["psql", "-h", "postgres", "-U", "cloudswitch", "-d", "cloudswitch", "-v", "ON_ERROR_STOP=1", "-1", "-f", "/setup/permissions.sql", "-f", "/setup/logins.sql"]
+          envFrom:
+            - secretRef:
+                name: cloudswitch-db-setup
+          volumeMounts:
+            - name: setup
+              mountPath: /setup
+      volumes:
+        - name: setup
+          configMap:
+            name: cloudswitch-db-setup
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -497,6 +521,7 @@ metadata:
   name: elasticsearch
   namespace: cloudswitch
 spec:
+  serviceName: elasticsearch
   replicas: 1
   selector:
     matchLabels:
@@ -590,10 +615,10 @@ data:
         Log_Level info
     [INPUT]
         Name tail
-        Path /var/log/containers/*.log
+        Path /var/log/containers/*_cloudswitch_*.log
         Tag cloudswitch.*
-        Parser json
-        DB /var/log/flb-cloudswitch.db
+        multiline.parser docker, cri
+        DB /tmp/flb-cloudswitch.db
     [OUTPUT]
         Name es
         Match cloudswitch.*
@@ -624,7 +649,13 @@ spec:
             - name: config
               mountPath: /fluent-bit/etc/fluent-bit.conf
               subPath: fluent-bit.conf
+            - name: logs
+              mountPath: /var/log
+              readOnly: true
       volumes:
+        - name: logs
+          hostPath:
+            path: /var/log
         - name: config
           configMap:
             name: fluent-bit-config

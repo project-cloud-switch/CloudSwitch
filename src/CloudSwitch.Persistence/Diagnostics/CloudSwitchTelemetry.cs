@@ -23,7 +23,7 @@ public static class CloudSwitchTelemetry
         services.AddOpenTelemetry()
             .ConfigureResource(resource => resource.AddService(serviceName))
             .WithTracing(tracing => tracing
-                .AddSource(ActivitySource.Name)
+                .AddSource(ActivitySource.Name, "MassTransit", "Microsoft.AspNetCore.SignalR.Server")
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
                 .AddNpgsql()
@@ -56,6 +56,8 @@ public sealed class SafeJsonFormatter : ITextFormatter
         if (Activity.Current is { } activity)
         {
             payload["traceId"] = activity.TraceId.ToString();
+            payload["correlationId"] = activity.GetTagItem("cloudswitch.correlation_id")?.ToString()
+                ?? activity.TraceId.ToString();
             payload["spanId"] = activity.SpanId.ToString();
         }
         output.WriteLine(JsonSerializer.Serialize(payload));

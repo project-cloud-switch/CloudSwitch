@@ -58,7 +58,8 @@ public sealed class HubSubscriptionTests
     private sealed class TestHubCallerContext(string connectionId) : HubCallerContext
     {
         public override string ConnectionId { get; } = connectionId;
-        public override ClaimsPrincipal? User { get; } = null;
+        public override ClaimsPrincipal? User { get; } = new ClaimsPrincipal(
+            new ClaimsIdentity(new[] { new Claim("iss", NotificationsFactory.Issuer), new Claim("sub", "owner") }, "test"));
         public override IDictionary<object, object?> Items { get; } = new Dictionary<object, object?>();
         public override CancellationToken ConnectionAborted { get; } = CancellationToken.None;
         public override string? UserIdentifier => "owner";

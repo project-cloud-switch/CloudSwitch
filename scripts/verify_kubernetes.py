@@ -37,7 +37,8 @@ def verify(path: Path) -> int:
         template = document.get("spec", {}).get("template", {})
         if kind == "Job" and template.get("spec", {}).get("restartPolicy") != "Never":
             raise ValueError("Migration Job must use restartPolicy: Never.")
-        for container in template.get("spec", {}).get("containers", []):
+        pod = template.get("spec", {})
+        for container in pod.get("initContainers", []) + pod.get("containers", []):
             for env in container.get("env", []):
                 if "password" in env.get("name", "").lower() and "value" in env:
                     raise ValueError(f"Embedded secret value is forbidden: {env['name']}")

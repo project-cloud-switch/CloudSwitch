@@ -86,9 +86,9 @@ public sealed class NotificationsFactory : WebApplicationFactory<Program>
 
     public sealed class TestCurrentAccount(ICurrentUser currentUser) : ICurrentAccount
     {
-        public Task<NotificationAccount> GetAsync(CancellationToken cancellationToken)
+        public Task<NotificationAccount> GetAsync(CancellationToken cancellationToken, System.Security.Claims.ClaimsPrincipal? principal = null)
         {
-            var identity = currentUser.Identity ?? throw new InvalidOperationException("An authenticated identity is required.");
+            var identity = (principal is null ? currentUser.Identity : HttpCurrentUser.FromPrincipal(principal)) ?? throw new InvalidOperationException("An authenticated identity is required.");
             var id = identity.Subject == "other" ? OtherId : OwnerId;
             return Task.FromResult(new NotificationAccount(id, identity.Issuer, identity.Subject, identity.Username));
         }

@@ -53,36 +53,15 @@ docker build -f src/CloudSwitch.Notifications/Dockerfile .
 
 ## minikube
 
-Build and load images, create the namespace secret and apply `docker/k8s/cloudswitch.yaml`:
+Run `minikube start --memory=6144 --cpus=2` and `bash scripts/minikube.sh`.
+Use a fresh minikube profile for the first install. This script targets the minikube context,
+loads local images, creates database and broker credentials once, imports the development
+realm, runs migrations before role grants, then waits for all three rollouts. Preserve both
+database Secrets when reusing the database volume. The development realm is a local fixture.
 
 ```sh
-minikube start
-docker build -t cloudswitch-api:latest -f src/CloudSwitch.Api/Dockerfile .
-docker build -t cloudswitch-worker:latest -f src/CloudSwitch.Worker/Dockerfile .
-docker build -t cloudswitch-notifications:latest -f src/CloudSwitch.Notifications/Dockerfile .
-minikube image load cloudswitch-api:latest
-minikube image load cloudswitch-worker:latest
-minikube image load cloudswitch-notifications:latest
-kubectl create namespace cloudswitch
-kubectl create secret generic cloudswitch-secrets -n cloudswitch \
-  --from-literal=postgres-admin-password=cloudswitch-dev \
-  --from-literal=rabbitmq-password=cloudswitch-dev \
-  --from-literal=keycloak-admin-password=cloudswitch-dev \
-  --from-literal=admin-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch;Password=cloudswitch-dev' \
-  --from-literal=api-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch_api_login;Password=cloudswitch-api-dev' \
-  --from-literal=worker-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch_worker_login;Password=cloudswitch-worker-dev' \
-  --from-literal=notifications-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch_notifications_login;Password=cloudswitch-notifications-dev' \
-  --from-literal=terraform-postgres-connection='Host=postgres;Database=cloudswitch;Username=cloudswitch_terraform_login;Password=cloudswitch-terraform-dev'
-kubectl apply -f docker/k8s/cloudswitch.yaml
-kubectl wait --for=condition=Available deployment/api deployment/worker deployment/notifications -n cloudswitch --timeout=300s
+kubectl --context=minikube -n cloudswitch get pods,svc,jobs
+kubectl --context=minikube -n cloudswitch port-forward svc/notifications 5081:80
 ```
 
-The manifest creates StatefulSets for PostgreSQL/RabbitMQ/Elasticsearch, a one-shot migration Job, API/Worker/Notifications, Jaeger, Prometheus and Elasticsearch/Kibana/Fluent Bit. It contains no password values. Replace development credentials and configure production TLS/proxy settings before any shared deployment.
-
-Validate client-side schema:
-
-```sh
-python3 scripts/verify_kubernetes.py docker/k8s/cloudswitch.yaml
-```
-
-Actual minikube startup is environment-dependent and is not implied by client-side validation alone.
+See [verification](verification.md) for telemetry checks and the separate Yandex Cloud configuration.

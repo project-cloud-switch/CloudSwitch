@@ -61,6 +61,26 @@ public sealed class NotificationRabbitTests
                     await publisher.Publish(Job(1));
                     await Task.Delay(TimeSpan.FromSeconds(1));
                     Assert.Equal(3, sender.Updates.Count);
+
+                    // An invalid sequence must exhaust retries and leave the queue usable.
+                    await publisher.Publish(Job(0));
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                    var errorQueue = $"/api/queues/{virtualHost}/cloudswitch-notifications-job-status-changed_error";
+                    while (true)
+                    {
+                        using var response = await management.GetAsync(errorQueue, timeout.Token);
+                        if (response.IsSuccessStatusCode)
+                        {
+                            var queue = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(
+                                cancellationToken: timeout.Token);
+                            if (queue.TryGetProperty("messages_ready", out var count) && count.GetInt32() == 1)
+                                break;
+                        }
+                        await Task.Delay(500, timeout.Token);
+                    }
+                    await publisher.Publish(Job(3));
+                    await WaitUntilAsync(() => sender.Updates.Count >= 4);
+                    Assert.Equal(3, sender.Updates.Last().Sequence);
                 }
                 finally
                 {
