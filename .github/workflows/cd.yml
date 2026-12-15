@@ -21,14 +21,6 @@ jobs:
     env:
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-          persist-credentials: false
-      - name: Prepare read access
-        env:
-          YC_KEY: ${{ secrets.YC_SERVICE_ACCOUNT_KEY }}
-        run: python3 deploy/prepare-yc.py
       - name: Check protected pages
         env:
           CLOUDSWITCH_WEB_PASSWORD: ${{ secrets.CLOUDSWITCH_WEB_PASSWORD }}
@@ -41,47 +33,7 @@ jobs:
               return json.load(urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})))
           base="https://compute.api.cloud.yandex.net/compute/v1/"
           vm=base+"instances/fv4iq89jscgjuuhglfki"
-          import time
-          node=get(vm)
-          assert node["labels"].get("cloudswitch")=="k3s" and node["status"]=="RUNNING"
-          diskurl=base+"disks/"+node["bootDisk"]["diskId"]
-          disk=get(diskurl)
-          assert disk["typeId"]=="network-ssd" and int(disk["size"])==10*2**30 and len(node["secondaryDisks"])==1 and node["secondaryDisks"][0]["deviceName"]=="cloudswitch-data"
-          def operate(url,method,body):
-              try:
-                  req=urllib.request.Request(url,method=method,data=json.dumps(body).encode(),headers={"Content-Type":"application/json","Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})
-                  op=json.load(urllib.request.urlopen(req,timeout=25))
-              except urllib.error.HTTPError as e:
-                  print("RESULT",e.code,json.loads(e.read()).get("message","")[:300],flush=True)
-                  raise SystemExit(1)
-              for _ in range(90):
-                  if op.get("done"):
-                      if op.get("error"):
-                          print("RESULT",op["error"]["message"][:300],flush=True)
-                          raise SystemExit(1)
-                      return
-                  time.sleep(3)
-                  op=get("https://operation.api.cloud.yandex.net/operations/"+op["id"])
-              raise SystemExit("Operation timeout")
-          
-          import gzip
-          extra=get(base+"disks/"+node["secondaryDisks"][0]["diskId"])
-          assert extra["name"]=="cloudswitch-data" and int(extra["size"])==10*2**30
-          def submit(name,container,volumes,**options):
-              spec={"automountServiceAccountToken":False,"restartPolicy":"Never","tolerations":[{"key":"node.kubernetes.io/disk-pressure","operator":"Exists","effect":"NoSchedule"}],"containers":[dict(name="storage",image="nginx:alpine",imagePullPolicy="IfNotPresent",**container)],"volumes":volumes,**options}
-              job={"apiVersion":"batch/v1","kind":"Job","metadata":{"name":name,"namespace":"cloudswitch"},"spec":{"ttlSecondsAfterFinished":1200,"backoffLimit":1,"activeDeadlineSeconds":300,"template":{"spec":spec}}}
-              payload=base64.b64encode(gzip.compress(json.dumps({"sha":os.environ["SHA"],"manifest":job}).encode())).decode()
-              operate(vm+"/updateMetadata","POST",{"upsert":{"cloudswitch-release":payload}})
-              print("RESULT submitted",name,flush=True)
-          
-          meta=get(vm+"?view=FULL")["metadata"]
-          payload=json.loads(gzip.decompress(base64.b64decode(meta["cloudswitch-release"])))
-          if payload["manifest"].get("metadata",{}).get("name")=="cs-cache-recover4":
-              operate(vm+"/updateMetadata","POST",{"delete":["cloudswitch-release"]})
-              print("RESULT removed maintenance metadata",flush=True)
-          lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
-          for line in [l for l in lines if "CS_DISK" in l or "CLOUDSWITCH_" in l or "cs-images-mount-" in l][-14:]: print("RESULT",line[:150])
-          for path in ("/health/live","/health/ready","/kibana/app/discover","/prometheus/api/v1/query?query=up",):
+          for path in ("/","/jaeger/search","/health/live","/health/ready","/kibana/app/discover","/prometheus/api/v1/query?query=up",):
               res = subprocess.run(["curl","-q","-sS","--max-time","15","-H","@-","-A","CloudSwitch-Readiness/1.0 (+https://github.com/project-cloud-switch/CloudSwitch)","-w","\\n%{http_code}%header{content-security-policy}", "https://cloudswitch.vetoshkin.com"+path],input=("Authorization: Basic "+auth+"\n").encode(),capture_output=True,env={"PATH":os.environ["PATH"]})
               body,_,status=res.stdout.rpartition(b"\n")
               print("RESULT",path,status[:3],re.findall(b"script-src[^;]*",status)[:1] if "kibana" in path else "")
