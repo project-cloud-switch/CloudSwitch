@@ -29,6 +29,10 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
+      - name: Prepare read access
+        env:
+          YC_KEY: ${{ secrets.YC_SERVICE_ACCOUNT_KEY }}
+        run: python3 deploy/prepare-yc.py
       - name: Check protected pages
         env:
           CLOUDSWITCH_WEB_PASSWORD: ${{ secrets.CLOUDSWITCH_WEB_PASSWORD }}
@@ -36,7 +40,19 @@ jobs:
           python3 - <<'PY'
           import base64,os,subprocess
           auth = base64.b64encode(("demo:" + os.environ["CLOUDSWITCH_WEB_PASSWORD"]).encode()).decode()
-          for path in ("/kibana/app/discover","/kibana/api/data_views/data_view/cloudswitch-logs","/health/ready","/jaeger/","/prometheus/query"):
-              res = subprocess.run(["curl","-q","-sS","--max-time","15","-H","@-","-A","CloudSwitch-Readiness/1.0 (+https://github.com/project-cloud-switch/CloudSwitch)","-o","/dev/null","-w","%{http_code} %header{content-security-policy}", "https://cloudswitch.vetoshkin.com"+path],input=("Authorization: Basic "+auth+"\n").encode(),capture_output=True,env={"PATH":os.environ["PATH"]})
-              print(path, res.stdout.decode()[:380])
+          import json,urllib.request,urllib.parse,re
+          def get(url):
+              return json.load(urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})))
+          base="https://compute.api.cloud.yandex.net/compute/v1/"
+          vm=base+"instances/fv4iq89jscgjuuhglfki"
+          print("disk GiB",int(get(base+"disks/"+get(vm)["bootDisk"]["diskId"])["size"])/2**30)
+          data=get(vm+":serialPortOutput?port=1")["contents"]
+          print("kernel hints",re.findall(r'out of memory|no space left on device|oom-kill|diskpressure|eviction threshold',data,re.I)[-10:])
+          for path in ("/health/live","/health/ready","/kibana/app/discover","/prometheus/api/v1/query?query=up","/prometheus/api/v1/query?query=cloudswitch_queue_messages"):
+              res = subprocess.run(["curl","-q","-sS","--max-time","15","-H","@-","-A","CloudSwitch-Readiness/1.0 (+https://github.com/project-cloud-switch/CloudSwitch)","-w","\\n%{http_code}", "https://cloudswitch.vetoshkin.com"+path],input=("Authorization: Basic "+auth+"\n").encode(),capture_output=True,env={"PATH":os.environ["PATH"]})
+              body,_,status=res.stdout.rpartition(b"\n")
+              print(path,status)
+              if path.startswith('/health'):print(body[:90])
+              if path.startswith('/prometheus') and status==b'200':
+                  print([(x["metric"].get("instance"),x["value"][1]) for x in json.loads(body)["data"]["result"]][:10])
           PY
