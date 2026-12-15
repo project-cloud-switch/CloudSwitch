@@ -46,7 +46,7 @@ jobs:
           assert node["labels"].get("cloudswitch")=="k3s" and node["status"]=="RUNNING"
           diskurl=base+"disks/"+node["bootDisk"]["diskId"]
           disk=get(diskurl)
-          assert disk["typeId"]=="network-ssd" and int(disk["size"])==10*2**30 and not node.get("secondaryDisks")
+          assert disk["typeId"]=="network-ssd" and int(disk["size"])==10*2**30 and len(node["secondaryDisks"])==1 and node["secondaryDisks"][0]["deviceName"]=="cloudswitch-data"
           def operate(url,method,body):
               try:
                   req=urllib.request.Request(url,method=method,data=json.dumps(body).encode(),headers={"Content-Type":"application/json","Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})
@@ -63,9 +63,23 @@ jobs:
                   time.sleep(3)
                   op=get("https://operation.api.cloud.yandex.net/operations/"+op["id"])
               raise SystemExit("Operation timeout")
-          data=[d for d in get(base+"disks?folderId="+node["folderId"])["disks"] if d.get("name")=="cloudswitch-data" and not d.get("instanceIds")]
-          assert len(data)==1
-          print("RESULT created HDD",data[0]["size"],flush=True)
-          operate(vm+":attachDisk","POST",{"attachedDiskSpec":{"mode":"READ_WRITE","deviceName":"cloudswitch-data","autoDelete":False,"diskId":data[0]["id"]}})
-          print("RESULT attached HDD",get(vm)["secondaryDisks"][0]["deviceName"])
+          
+          import gzip
+          extra=get(base+"disks/"+node["secondaryDisks"][0]["diskId"])
+          assert extra["name"]=="cloudswitch-data" and int(extra["size"])==10*2**30
+          def submit(name,container,volumes,**options):
+              spec={"automountServiceAccountToken":False,"restartPolicy":"Never","tolerations":[{"key":"node.kubernetes.io/disk-pressure","operator":"Exists","effect":"NoSchedule"}],"containers":[dict(name="storage",image="nginx:alpine",imagePullPolicy="IfNotPresent",**container)],"volumes":volumes,**options}
+              job={"apiVersion":"batch/v1","kind":"Job","metadata":{"name":name,"namespace":"cloudswitch"},"spec":{"ttlSecondsAfterFinished":1200,"backoffLimit":1,"activeDeadlineSeconds":300,"template":{"spec":spec}}}
+              payload=base64.b64encode(gzip.compress(json.dumps({"sha":os.environ["SHA"],"manifest":job}).encode())).decode()
+              operate(vm+"/updateMetadata","POST",{"upsert":{"cloudswitch-release":payload}})
+              print("RESULT submitted",name,flush=True)
+          submit("check-storage-v1",dict(command=["sh","-ec", """{
+          echo CS_DISK begin
+          df -m /cache | tail -1 | sed 's/^/CS_DISK /'
+          du -sm /cache/io.containerd.content.v1.content /cache/io.containerd.snapshotter.v1.overlayfs | sed 's/^/CS_DISK /'
+          ls -l /ids/*cloudswitch* | sed 's/^/CS_DISK /'
+          } > /dev/ttyS0"""],volumeMounts=[{"name":"cache","mountPath":"/cache","readOnly":True},{"name":"ids","mountPath":"/ids","readOnly":True},{"name":"serial","mountPath":"/dev/ttyS0"}],securityContext={"privileged":True}),[{"name":"cache","hostPath":{"path":"/var/lib/rancher/k3s/agent/containerd","type":"Directory"}},{"name":"ids","hostPath":{"path":"/dev/disk/by-id","type":"Directory"}},{"name":"serial","hostPath":{"path":"/dev/ttyS0","type":"CharDevice"}}])
+          time.sleep(30)
+          lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
+          for line in [l for l in lines if "CS_DISK" in l or "CLOUDSWITCH_" in l][-10:]: print("RESULT",line[:150])
           PY
