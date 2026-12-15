@@ -41,43 +41,9 @@ jobs:
               return json.load(urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})))
           base="https://compute.api.cloud.yandex.net/compute/v1/"
           vm=base+"instances/fv4iq89jscgjuuhglfki"
-          import time
-          node=get(vm)
-          assert node["labels"].get("cloudswitch")=="k3s" and node["status"]=="RUNNING"
-          diskurl=base+"disks/"+node["bootDisk"]["diskId"]
-          disk=get(diskurl)
-          assert disk["typeId"]=="network-ssd" and int(disk["size"])==10*2**30 and len(node["secondaryDisks"])==1 and node["secondaryDisks"][0]["deviceName"]=="cloudswitch-data"
-          def operate(url,method,body):
-              try:
-                  req=urllib.request.Request(url,method=method,data=json.dumps(body).encode(),headers={"Content-Type":"application/json","Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})
-                  op=json.load(urllib.request.urlopen(req,timeout=25))
-              except urllib.error.HTTPError as e:
-                  print("RESULT",e.code,json.loads(e.read()).get("message","")[:300],flush=True)
-                  raise SystemExit(1)
-              for _ in range(90):
-                  if op.get("done"):
-                      if op.get("error"):
-                          print("RESULT",op["error"]["message"][:300],flush=True)
-                          raise SystemExit(1)
-                      return
-                  time.sleep(3)
-                  op=get("https://operation.api.cloud.yandex.net/operations/"+op["id"])
-              raise SystemExit("Operation timeout")
-          
-          import gzip
-          extra=get(base+"disks/"+node["secondaryDisks"][0]["diskId"])
-          assert extra["name"]=="cloudswitch-data" and int(extra["size"])==10*2**30
-          def submit(name,container,volumes,**options):
-              spec={"automountServiceAccountToken":False,"restartPolicy":"Never","tolerations":[{"key":"node.kubernetes.io/disk-pressure","operator":"Exists","effect":"NoSchedule"}],"containers":[dict(name="storage",image="nginx:alpine",imagePullPolicy="IfNotPresent",**container)],"volumes":volumes,**options}
-              job={"apiVersion":"batch/v1","kind":"Job","metadata":{"name":name,"namespace":"cloudswitch"},"spec":{"ttlSecondsAfterFinished":1200,"backoffLimit":1,"activeDeadlineSeconds":300,"template":{"spec":spec}}}
-              payload=base64.b64encode(gzip.compress(json.dumps({"sha":os.environ["SHA"],"manifest":job}).encode())).decode()
-              operate(vm+"/updateMetadata","POST",{"upsert":{"cloudswitch-release":payload}})
-              print("RESULT submitted",name,flush=True)
-          
-          script="exec >/dev/ttyS0 2>&1\nsrc=/var/lib/rancher/k3s/agent/containerd/io.containerd.content.v1.content\nset -eu\ntrap 'echo CS_DISK recovery-failed $LINENO' ERR\ntest \"$(findmnt -no SOURCE -T \"$src\")\" = /dev/vdb\ntest \"$(findmnt -no SOURCE -T \"$src.previous\")\" = /dev/vda1\ntest -d \"$src.previous/blobs/sha256\"\ntest -d \"$src/blobs/sha256\"\nmkdir -p \"$src/.cs-backup\"\nfor f in \"$src.previous\"/blobs/sha256/*; do\n  test -f \"$f\" || continue\n  name=$(basename \"$f\")\n  [[ \"$name\" =~ ^[0-9a-f]{64}$ ]] || continue\n  if cmp -s \"$f\" \"$src/blobs/sha256/$name\"; then\n    rm -- \"$f\"\n  else\n    cp -an \"$f\" \"$src/.cs-backup/$name\"\n    cmp -s \"$f\" \"$src/.cs-backup/$name\" && rm -- \"$f\"\n  fi\ndone\necho CS_DISK space-recovered\ndf -m / \"$src\" | sed 's/^/CS_DISK /'\ndu -sm \"$src\" \"$src.previous\" | sed 's/^/CS_DISK /'\nsystemctl is-active k3s | sed 's/^/CS_DISK /'"
-          submit("cs-cache-recover4",dict(command=["sh","-ec",'exec >/dev/ttyS0 2>&1; echo CS_DISK cs-cache-recover4; chroot /host /usr/bin/systemd-run --unit=cs-cache-recover4 --collect /bin/bash -c "$1" 2>&1 | sed "s/^/CS_DISK /"',"sh",script],volumeMounts=[{"name":"host","mountPath":"/host","readOnly":True},{"name":"serial","mountPath":"/dev/ttyS0"}],securityContext={"privileged":True}),[{"name":"host","hostPath":{"path":"/","type":"Directory"}},{"name":"serial","hostPath":{"path":"/dev/ttyS0","type":"CharDevice"}}],hostPID=True,priorityClassName="system-node-critical")
-          
-          time.sleep(10)
+          lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
+          print("RESULT",[(k,sum(k in x for x in lines)) for k in (".previous/blobs","diff: /var","evicted","No space left","Failed to start k3s")])
+          print("RESULT",[x[:100] for x in lines[-800:] if re.search('k3s.service|k3s\\[|cloudswitch-release.service',x) and re.search("Started|Failed|Stopped|Starting",x)][-4:])
           lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
           for line in [l for l in lines if "CS_DISK" in l or "CLOUDSWITCH_" in l or "cs-images-mount-" in l][-14:]: print("RESULT",line[:150])
           for path in ("/health/live","/health/ready","/kibana/app/discover","/prometheus/api/v1/query?query=up",):
