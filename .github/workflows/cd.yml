@@ -42,11 +42,12 @@ jobs:
           base="https://compute.api.cloud.yandex.net/compute/v1/"
           vm=base+"instances/fv4iq89jscgjuuhglfki"
           lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
-          for line in [l for l in lines if "CS_DISK" in l or "CLOUDSWITCH_" in l][-10:]: print("RESULT",line[:150])
-          for path in ("/health/live","/health/ready","/kibana/app/discover","/prometheus/api/v1/query?query=up","/prometheus/api/v1/query?query=cloudswitch_queue_messages"):
-              res = subprocess.run(["curl","-q","-sS","--max-time","15","-H","@-","-A","CloudSwitch-Readiness/1.0 (+https://github.com/project-cloud-switch/CloudSwitch)","-w","\\n%{http_code}", "https://cloudswitch.vetoshkin.com"+path],input=("Authorization: Basic "+auth+"\n").encode(),capture_output=True,env={"PATH":os.environ["PATH"]})
+          for line in [l for l in lines if "CS_DISK" in l or "CLOUDSWITCH_" in l][-14:]: print("RESULT",line[:150])
+          for path in ("/health/live","/health/ready","/kibana/app/discover","/prometheus/api/v1/query?query=up",):
+              res = subprocess.run(["curl","-q","-sS","--max-time","15","-H","@-","-A","CloudSwitch-Readiness/1.0 (+https://github.com/project-cloud-switch/CloudSwitch)","-w","\\n%{http_code}%header{content-security-policy}", "https://cloudswitch.vetoshkin.com"+path],input=("Authorization: Basic "+auth+"\n").encode(),capture_output=True,env={"PATH":os.environ["PATH"]})
               body,_,status=res.stdout.rpartition(b"\n")
-              print("RESULT",path,status)
+              print("RESULT",path,status[:3],re.findall(b"script-src[^;]*",status)[:1] if "kibana" in path else "")
+              status=status[:3]
               if path.startswith('/health'):print("RESULT",body[:90])
               if path.startswith('/prometheus') and status==b'200':
                   print("RESULT",[(x["metric"].get("instance"),x["value"][1]) for x in json.loads(body)["data"]["result"]][:10])
