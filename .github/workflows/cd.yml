@@ -41,14 +41,46 @@ jobs:
               return json.load(urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})))
           base="https://compute.api.cloud.yandex.net/compute/v1/"
           vm=base+"instances/fv4iq89jscgjuuhglfki"
-          import time
-          for i in range(10):
-              lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
-              if any('CS_DISK mounted' in x or 'CS_DISK failed' in x for x in lines): break
-              time.sleep(10)
-          for x in [x for x in lines if re.match(r'(check-storage|cs-images|api-|worker-|kibana-|keycloak-|CLOUDSWITCH_)',x)][-12:]:print("RESULT",x[:105])
+          lines=get(vm+":serialPortOutput?port=1")["contents"]
+          if "CS_DISK preparing" not in lines:
+              import time
+              node=get(vm)
+              assert node["labels"].get("cloudswitch")=="k3s" and node["status"]=="RUNNING"
+              diskurl=base+"disks/"+node["bootDisk"]["diskId"]
+              disk=get(diskurl)
+              assert disk["typeId"]=="network-ssd" and int(disk["size"])==10*2**30 and len(node["secondaryDisks"])==1 and node["secondaryDisks"][0]["deviceName"]=="cloudswitch-data"
+              def operate(url,method,body):
+                  try:
+                      req=urllib.request.Request(url,method=method,data=json.dumps(body).encode(),headers={"Content-Type":"application/json","Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})
+                      op=json.load(urllib.request.urlopen(req,timeout=25))
+                  except urllib.error.HTTPError as e:
+                      print("RESULT",e.code,json.loads(e.read()).get("message","")[:300],flush=True)
+                      raise SystemExit(1)
+                  for _ in range(90):
+                      if op.get("done"):
+                          if op.get("error"):
+                              print("RESULT",op["error"]["message"][:300],flush=True)
+                              raise SystemExit(1)
+                          return
+                      time.sleep(3)
+                      op=get("https://operation.api.cloud.yandex.net/operations/"+op["id"])
+                  raise SystemExit("Operation timeout")
+              
+              import gzip
+              extra=get(base+"disks/"+node["secondaryDisks"][0]["diskId"])
+              assert extra["name"]=="cloudswitch-data" and int(extra["size"])==10*2**30
+              def submit(name,container,volumes,**options):
+                  spec={"automountServiceAccountToken":False,"restartPolicy":"Never","tolerations":[{"key":"node.kubernetes.io/disk-pressure","operator":"Exists","effect":"NoSchedule"}],"containers":[dict(name="storage",image="nginx:alpine",imagePullPolicy="IfNotPresent",**container)],"volumes":volumes,**options}
+                  job={"apiVersion":"batch/v1","kind":"Job","metadata":{"name":name,"namespace":"cloudswitch"},"spec":{"ttlSecondsAfterFinished":1200,"backoffLimit":1,"activeDeadlineSeconds":300,"template":{"spec":spec}}}
+                  payload=base64.b64encode(gzip.compress(json.dumps({"sha":os.environ["SHA"],"manifest":job}).encode())).decode()
+                  operate(vm+"/updateMetadata","POST",{"upsert":{"cloudswitch-release":payload}})
+                  print("RESULT submitted",name,flush=True)
+              
+              script="set -euo pipefail\nexec >/dev/ttyS0 2>&1\ntrap 'echo CS_DISK failed line $LINENO' ERR\necho CS_DISK preparing-v2\nif systemctl is-active --quiet cs-images-mount-v1; then exit 0; fi\nsrc=/var/lib/rancher/k3s/agent/containerd/io.containerd.content.v1.content\ndev=/dev/disk/by-id/virtio-cloudswitch-data\nstage=/mnt/cloudswitch-stage\ntest -b \"$dev\"\ntest \"$(blockdev --getsize64 \"$dev\")\" = 10737418240\ntest \"$(readlink -f \"$dev\")\" = /dev/vdb\ntest -d \"$src/blobs\"\n! mountpoint -q \"$src\" || exit 0\ntest ! -e \"$src.previous\"\ntest -z \"$(lsblk -nr -o MOUNTPOINT \"$dev\" | xargs)\"\ntest \"$(lsblk -nr -o TYPE \"$dev\")\" = disk\ntest -z \"$(wipefs -n --noheadings -o TYPE \"$dev\")\"\nmkfs.ext4 -q -m 1 -L cs-images \"$dev\"\nuuid=$(blkid -s UUID -o value \"$dev\")\ntest -n \"$uuid\"\nmkdir -p \"$stage\"\nmount \"$dev\" \"$stage\"\necho CS_DISK copying\ntrap 'systemctl start k3s' EXIT\nsystemctl stop k3s\ncp -a \"$src/.\" \"$stage/\"\ndiff -qr --exclude=lost+found \"$src\" \"$stage\"\nsync\numount \"$stage\"\ntest -z \"$(grep -F \"$src\" /etc/fstab || true)\"\nmkdir -p /etc/systemd/system/k3s.service.d\nprintf '\\nUUID=%s %s ext4 defaults,nofail 0 2\\n' \"$uuid\" \"$src\" >> /etc/fstab\nprintf '[Unit]\\nRequiresMountsFor=%s\\n' \"$src\" > /etc/systemd/system/k3s.service.d/cloudswitch-images.conf\nsystemctl daemon-reload\nmv \"$src\" \"$src.previous\"\nmkdir \"$src\"\nif ! mount \"$src\"; then\n  rmdir \"$src\"\n  mv \"$src.previous\" \"$src\"\n  sed -i \"/^UUID=$uuid /d\" /etc/fstab\n  rm /etc/systemd/system/k3s.service.d/cloudswitch-images.conf\n  systemctl daemon-reload\n  exit 1\nfi\ntest \"$(findmnt -no UUID -T \"$src\")\" = \"$uuid\"\ndiff -qr --exclude=lost+found \"$src.previous\" \"$src\"\necho CS_DISK verified\nrm -rf --one-file-system \"$src.previous\"\nsync\nsystemctl start k3s\ntrap - EXIT\necho CS_DISK mounted\ndf -m / \"$src\" | sed 's/^/CS_DISK /'"
+              submit("cs-images-mount-v2",dict(command=["sh","-ec",'exec >/dev/ttyS0 2>&1; echo CS_DISK starting-v2; chroot /host /usr/bin/systemd-run --unit=cs-images-mount-v2 --collect /bin/bash -c "$1" 2>&1 | sed "s/^/CS_DISK /"',"sh",script],volumeMounts=[{"name":"host","mountPath":"/host","readOnly":True},{"name":"serial","mountPath":"/dev/ttyS0"}],securityContext={"privileged":True}),[{"name":"host","hostPath":{"path":"/","type":"Directory"}},{"name":"serial","hostPath":{"path":"/dev/ttyS0","type":"CharDevice"}}],hostPID=True,priorityClassName="system-node-critical")
+              time.sleep(18)
           lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
-          for line in [l for l in lines if "CS_DISK" in l ][-14:]: print("RESULT",line[:150])
+          for line in [l for l in lines if "CS_DISK" in l or "CLOUDSWITCH_" in l or "cs-images-mount-" in l][-14:]: print("RESULT",line[:150])
           for path in ("/health/live","/health/ready","/kibana/app/discover","/prometheus/api/v1/query?query=up",):
               res = subprocess.run(["curl","-q","-sS","--max-time","15","-H","@-","-A","CloudSwitch-Readiness/1.0 (+https://github.com/project-cloud-switch/CloudSwitch)","-w","\\n%{http_code}%header{content-security-policy}", "https://cloudswitch.vetoshkin.com"+path],input=("Authorization: Basic "+auth+"\n").encode(),capture_output=True,env={"PATH":os.environ["PATH"]})
               body,_,status=res.stdout.rpartition(b"\n")
