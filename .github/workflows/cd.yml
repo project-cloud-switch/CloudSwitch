@@ -41,9 +41,9 @@ jobs:
               return json.load(urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})))
           base="https://compute.api.cloud.yandex.net/compute/v1/"
           vm=base+"instances/fv4iq89jscgjuuhglfki"
-          lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
-          print("RESULT",[(k,sum(k in x for x in lines)) for k in (".previous/blobs","diff: /var","evicted","No space left","Failed to start k3s")])
-          print("RESULT",[x[:100] for x in lines[-800:] if re.search('k3s.service|k3s\\[|cloudswitch-release.service',x) and re.search("Started|Failed|Stopped|Starting",x)][-4:])
+          lines=get(vm+":serialPortOutput?port=1")["contents"].split("CS_DISK copying")[-1].splitlines()
+          print("RESULT",len(lines),[x[:155] for x in lines if "No space left" in x][-2:])
+          print("RESULT",[x[:130] for x in lines if re.search(r'EXT4|vdb|oom-kill|Out of memory|cloudswitch-release|k3s.service',x)][-6:])
           lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
           for line in [l for l in lines if "CS_DISK" in l or "CLOUDSWITCH_" in l or "cs-images-mount-" in l][-14:]: print("RESULT",line[:150])
           for path in ("/health/live","/health/ready","/kibana/app/discover","/prometheus/api/v1/query?query=up",):
