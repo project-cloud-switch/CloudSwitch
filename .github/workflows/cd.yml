@@ -41,45 +41,10 @@ jobs:
               return json.load(urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})))
           base="https://compute.api.cloud.yandex.net/compute/v1/"
           vm=base+"instances/fv4iq89jscgjuuhglfki"
-          import time
-          node=get(vm)
-          assert node["labels"].get("cloudswitch")=="k3s" and node["status"]=="RUNNING"
-          diskurl=base+"disks/"+node["bootDisk"]["diskId"]
-          disk=get(diskurl)
-          assert disk["typeId"]=="network-ssd" and int(disk["size"])==10*2**30 and len(node["secondaryDisks"])==1 and node["secondaryDisks"][0]["deviceName"]=="cloudswitch-data"
-          def operate(url,method,body):
-              try:
-                  req=urllib.request.Request(url,method=method,data=json.dumps(body).encode(),headers={"Content-Type":"application/json","Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})
-                  op=json.load(urllib.request.urlopen(req,timeout=25))
-              except urllib.error.HTTPError as e:
-                  print("RESULT",e.code,json.loads(e.read()).get("message","")[:300],flush=True)
-                  raise SystemExit(1)
-              for _ in range(90):
-                  if op.get("done"):
-                      if op.get("error"):
-                          print("RESULT",op["error"]["message"][:300],flush=True)
-                          raise SystemExit(1)
-                      return
-                  time.sleep(3)
-                  op=get("https://operation.api.cloud.yandex.net/operations/"+op["id"])
-              raise SystemExit("Operation timeout")
-          
-          import gzip
-          extra=get(base+"disks/"+node["secondaryDisks"][0]["diskId"])
-          assert extra["name"]=="cloudswitch-data" and int(extra["size"])==10*2**30
-          def submit(name,container,volumes,**options):
-              spec={"automountServiceAccountToken":False,"restartPolicy":"Never","tolerations":[{"key":"node.kubernetes.io/disk-pressure","operator":"Exists","effect":"NoSchedule"}],"containers":[dict(name="storage",image="nginx:alpine",imagePullPolicy="IfNotPresent",**container)],"volumes":volumes,**options}
-              job={"apiVersion":"batch/v1","kind":"Job","metadata":{"name":name,"namespace":"cloudswitch"},"spec":{"ttlSecondsAfterFinished":1200,"backoffLimit":1,"activeDeadlineSeconds":300,"template":{"spec":spec}}}
-              payload=base64.b64encode(gzip.compress(json.dumps({"sha":os.environ["SHA"],"manifest":job}).encode())).decode()
-              operate(vm+"/updateMetadata","POST",{"upsert":{"cloudswitch-release":payload}})
-              print("RESULT submitted",name,flush=True)
-          
-          script="exec >/dev/ttyS0 2>&1\nsrc=/var/lib/rancher/k3s/agent/containerd/io.containerd.content.v1.content\ndf -m / \"$src\" | sed 's/^/CS_DISK /'\ndu -sm \"$src\" \"$src.previous\" | sed 's/^/CS_DISK /'\nsystemctl is-active k3s | sed 's/^/CS_DISK /'"
-          submit("cs-check-cache3",dict(command=["sh","-ec",'exec >/dev/ttyS0 2>&1; echo CS_DISK cs-check-cache3; chroot /host /usr/bin/systemd-run --unit=cs-check-cache3 --collect /bin/bash -c "$1" 2>&1 | sed "s/^/CS_DISK /"',"sh",script],volumeMounts=[{"name":"host","mountPath":"/host","readOnly":True},{"name":"serial","mountPath":"/dev/ttyS0"}],securityContext={"privileged":True}),[{"name":"host","hostPath":{"path":"/","type":"Directory"}},{"name":"serial","hostPath":{"path":"/dev/ttyS0","type":"CharDevice"}}],hostPID=True,priorityClassName="system-node-critical")
-          
-          time.sleep(12)
           lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
-          for x in [x for x in lines if re.match(r'(Only in /var/lib/rancher|Files /var/lib/rancher|diff: /var/lib/rancher)',x)][-5:]: print("RESULT",x[:145])
+          from collections import Counter
+          print("RESULT",Counter(x.split(": ")[-1][:50] for x in lines if x.startswith("diff: /var/lib/rancher")).most_common(3))
+          print("RESULT",[x[:120] for x in lines if 'EXT4-fs error' in x][-2:])
           lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
           for line in [l for l in lines if "CS_DISK" in l or "CLOUDSWITCH_" in l or "cs-images-mount-" in l][-14:]: print("RESULT",line[:150])
           for path in ("/health/live","/health/ready","/kibana/app/discover","/prometheus/api/v1/query?query=up",):
