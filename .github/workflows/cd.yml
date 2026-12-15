@@ -41,14 +41,6 @@ jobs:
               return json.load(urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})))
           base="https://compute.api.cloud.yandex.net/compute/v1/"
           vm=base+"instances/fv4iq89jscgjuuhglfki"
-          import time
-          for i in range(19):
-              lines=get(vm+":serialPortOutput?port=1")["contents"].split("CS_DISK copying")[-1]
-              if re.search("CS_DISK (space-recovered|recovery-failed|/dev/|cs-cache-recover4)",lines):break
-              time.sleep(10)
-          lines=get(vm+":serialPortOutput?port=1")["contents"].split("CS_DISK copying")[-1].splitlines()
-          print("RESULT",len(lines),[x[:155] for x in lines if "No space left" in x][-2:])
-          print("RESULT",[x[:130] for x in lines if re.search(r'EXT4|vdb|oom-kill|Out of memory|cloudswitch-release|k3s.service',x)][-6:])
           lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
           for line in [l for l in lines if "CS_DISK" in l or "CLOUDSWITCH_" in l or "cs-images-mount-" in l][-14:]: print("RESULT",line[:150])
           for path in ("/health/live","/health/ready","/kibana/app/discover","/prometheus/api/v1/query?query=up",):
