@@ -41,6 +41,11 @@ jobs:
               return json.load(urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})))
           base="https://compute.api.cloud.yandex.net/compute/v1/"
           vm=base+"instances/fv4iq89jscgjuuhglfki"
+          import time
+          for i in range(38):
+              lines=get(vm+":serialPortOutput?port=1")["contents"]
+              if re.search(r'CS_DISK (mounted|failed|.*[Ee]rror|.*[Ff]ailed|.*cannot|.*denied)|CLOUDSWITCH_APPLY_FAILED',lines.split('CS_DISK begin')[-1]): break
+              time.sleep(10)
           lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
           for line in [l for l in lines if "CS_DISK" in l or "CLOUDSWITCH_" in l or "cs-images-mount-" in l][-14:]: print("RESULT",line[:150])
           for path in ("/health/live","/health/ready","/kibana/app/discover","/prometheus/api/v1/query?query=up",):
