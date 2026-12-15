@@ -63,28 +63,9 @@ jobs:
                   time.sleep(3)
                   op=get("https://operation.api.cloud.yandex.net/operations/"+op["id"])
               raise SystemExit("Operation timeout")
-          for size in (25,20,15):
-              try:
-                  operate(diskurl,"PATCH",{"updateMask":"size","size":str(size*2**30)})
-              except SystemExit as exc:
-                  if exc.code!=1: raise
-                  continue
-              assert int(get(diskurl)["size"])==size*2**30
-              print("RESULT expanded",size,flush=True)
-              operate(vm+":restart","POST",{})
-              print("RESULT",get(vm)["status"])
-              break
-          else:
-              for size in (20,10):
-                  try:
-                      operate(base+"disks","POST",{"folderId":node["folderId"],"zoneId":node["zoneId"],"name":"cloudswitch-data","typeId":"network-hdd","size":str(size*2**30)})
-                  except SystemExit as exc:
-                      if exc.code!=1: raise
-                      continue
-                  data=[d for d in get(base+"disks?folderId="+node["folderId"])["disks"] if d["name"]=="cloudswitch-data" and not d.get("instanceIds")]
-                  assert len(data)==1
-                  print("RESULT created HDD",size,flush=True)
-                  operate(vm+":attachDisk","POST",{"attachedDiskSpec":{"mode":"READ_WRITE","deviceName":"cloudswitch-data","autoDelete":False,"diskId":data[0]["id"]}})
-                  print("RESULT attached HDD",size)
-                  break
+          data=[d for d in get(base+"disks?folderId="+node["folderId"])["disks"] if d.get("name")=="cloudswitch-data" and not d.get("instanceIds")]
+          assert len(data)==1
+          print("RESULT created HDD",data[0]["size"],flush=True)
+          operate(vm+":attachDisk","POST",{"attachedDiskSpec":{"mode":"READ_WRITE","deviceName":"cloudswitch-data","autoDelete":False,"diskId":data[0]["id"]}})
+          print("RESULT attached HDD",get(vm)["secondaryDisks"][0]["deviceName"])
           PY
