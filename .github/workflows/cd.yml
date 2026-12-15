@@ -33,16 +33,10 @@ jobs:
         env:
           YC_KEY: ${{ secrets.YC_SERVICE_ACCOUNT_KEY }}
         run: python3 deploy/prepare-yc.py
-      - name: Inspect rollout markers and public release
-        run: |
-          python3 - <<'PY'
-          import urllib.request,json,os,re
-          req=urllib.request.Request('https://compute.api.cloud.yandex.net/compute/v1/instances/fv4iq89jscgjuuhglfki:serialPortOutput?port=1',headers={'Authorization':'Bearer '+os.environ['YC_IAM_TOKEN']})
-          lines=json.load(urllib.request.urlopen(req))['contents'].splitlines()
-          for l in lines[-350:]:
-              if re.fullmatch(r'CLOUDSWITCH_(?:ROLLOUT_OK|ROLLOUT_FAILED|APPLY_FAILED) [0-9a-f]{40}(?: [a-z]+)?',l):
-                  print(l)
-              m=re.match(r'^([a-z]+-[a-z0-9]+-[a-z0-9]+)\s+(\d+/\d+)\s+([A-Za-z0-9:-]+)',l)
-              if m: print(*m.groups())
-          PY
-          curl -sS -A CloudSwitch-Readiness/1.0 https://cloudswitch.vetoshkin.com/release | head -c 60
+      - name: Verify the deployed release
+        env:
+          SHA: 7a4c44824fa2a2fdcdedc3a2190c6ff44ab69ca3
+          DEPLOY_VM_ID: fv4iq89jscgjuuhglfki
+          VERIFY_DASHBOARD: "true"
+          CLOUDSWITCH_WEB_PASSWORD: ${{ secrets.CLOUDSWITCH_WEB_PASSWORD }}
+        run: python3 deploy/k8s/verify.py
