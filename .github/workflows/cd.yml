@@ -41,11 +41,31 @@ jobs:
               return json.load(urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})))
           base="https://compute.api.cloud.yandex.net/compute/v1/"
           vm=base+"instances/fv4iq89jscgjuuhglfki"
+          import time
           node=get(vm)
-          disk=get(base+"disks/"+node["bootDisk"]["diskId"])
-          print("RESULT",node["status"],node["zoneId"],disk["typeId"],disk["size"],len(node.get("secondaryDisks",[])))
-          print("RESULT",[(d["typeId"],d["size"],len(d.get("instanceIds",[]))) for d in get(base+"disks?folderId="+node["folderId"]).get("disks",[])])
-          try:
-           print("RESULT",[(q.get("quotaId"),q.get("limit"),q.get("usage")) for q in get("https://quota-manager.api.cloud.yandex.net/quota-manager/v1/quotaLimits?resource.id="+get("https://resource-manager.api.cloud.yandex.net/resource-manager/v1/folders/"+node["folderId"])["cloudId"]+"&resource.type=resource-manager.cloud&service=compute").get("quotaLimits",[]) if "disk" in q.get("quotaId","")])
-          except Exception as e: print("RESULT",str(e))
+          assert node["labels"].get("cloudswitch")=="k3s" and node["status"]=="RUNNING"
+          diskurl=base+"disks/"+node["bootDisk"]["diskId"]
+          disk=get(diskurl)
+          assert disk["typeId"]=="network-ssd" and int(disk["size"])==10*2**30 and not node.get("secondaryDisks")
+          def operate(url,method,body):
+              try:
+                  req=urllib.request.Request(url,method=method,data=json.dumps(body).encode(),headers={"Content-Type":"application/json","Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})
+                  op=json.load(urllib.request.urlopen(req,timeout=25))
+              except urllib.error.HTTPError as e:
+                  print("RESULT",e.code,json.loads(e.read()).get("message","")[:300],flush=True)
+                  raise SystemExit(1)
+              for _ in range(90):
+                  if op.get("done"):
+                      if op.get("error"):
+                          print("RESULT",op["error"]["message"][:300],flush=True)
+                          raise SystemExit(1)
+                      return
+                  time.sleep(3)
+                  op=get("https://operation.api.cloud.yandex.net/operations/"+op["id"])
+              raise SystemExit("Operation timeout")
+          operate(diskurl,"PATCH",{"updateMask":"size","size":str(30*2**30)})
+          assert int(get(diskurl)["size"])==30*2**30
+          print("RESULT disk expanded to 30 GiB",flush=True)
+          operate(vm+":restart","POST",{})
+          print("RESULT",get(vm)["status"])
           PY
