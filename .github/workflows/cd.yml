@@ -41,8 +41,14 @@ jobs:
               return json.load(urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})))
           base="https://compute.api.cloud.yandex.net/compute/v1/"
           vm=base+"instances/fv4iq89jscgjuuhglfki"
+          import time
+          for i in range(10):
+              lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
+              if any('CS_DISK mounted' in x or 'CS_DISK failed' in x for x in lines): break
+              time.sleep(10)
+          for x in [x for x in lines if re.match(r'(check-storage|cs-images|api-|worker-|kibana-|keycloak-|CLOUDSWITCH_)',x)][-12:]:print("RESULT",x[:105])
           lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
-          for line in [l for l in lines if "CS_DISK" in l or "CLOUDSWITCH_" in l][-14:]: print("RESULT",line[:150])
+          for line in [l for l in lines if "CS_DISK" in l ][-14:]: print("RESULT",line[:150])
           for path in ("/health/live","/health/ready","/kibana/app/discover","/prometheus/api/v1/query?query=up",):
               res = subprocess.run(["curl","-q","-sS","--max-time","15","-H","@-","-A","CloudSwitch-Readiness/1.0 (+https://github.com/project-cloud-switch/CloudSwitch)","-w","\\n%{http_code}%header{content-security-policy}", "https://cloudswitch.vetoshkin.com"+path],input=("Authorization: Basic "+auth+"\n").encode(),capture_output=True,env={"PATH":os.environ["PATH"]})
               body,_,status=res.stdout.rpartition(b"\n")
