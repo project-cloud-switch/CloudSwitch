@@ -41,6 +41,9 @@ jobs:
               return json.load(urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":"Bearer "+os.environ["YC_IAM_TOKEN"]})))
           base="https://compute.api.cloud.yandex.net/compute/v1/"
           vm=base+"instances/fv4iq89jscgjuuhglfki"
+          lines=get(vm+":serialPortOutput?port=1")["contents"].split("CS_DISK copying")[-1].splitlines()
+          for x in lines:
+              if re.match("^(api-|worker-|notifications-|kibana-|keycloak-|postgres-|rabbitmq-)",x) and not re.search("Unknown|Completed|Error|Evicted",x):print("RESULT",x[:82])
           lines=get(vm+":serialPortOutput?port=1")["contents"].splitlines()
           for line in [l for l in lines if "CS_DISK" in l or "CLOUDSWITCH_" in l or "cs-images-mount-" in l][-14:]: print("RESULT",line[:150])
           for path in ("/health/live","/health/ready","/kibana/app/discover","/prometheus/api/v1/query?query=up",):
