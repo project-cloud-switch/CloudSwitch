@@ -63,9 +63,6 @@ jobs:
                   time.sleep(3)
                   op=get("https://operation.api.cloud.yandex.net/operations/"+op["id"])
               raise SystemExit("Operation timeout")
-          operate(diskurl,"PATCH",{"updateMask":"size","size":str(30*2**30)})
-          assert int(get(diskurl)["size"])==30*2**30
-          print("RESULT disk expanded to 30 GiB",flush=True)
-          operate(vm+":restart","POST",{})
-          print("RESULT",get(vm)["status"])
+          operate(vm+":attachDisk","POST",{"attachedDiskSpec":{"mode":"READ_WRITE","deviceName":"cloudswitch-data","autoDelete":False,"diskSpec":{"name":"cloudswitch-data","typeId":"network-hdd","size":str(20*2**30)}}})
+          print("RESULT",[(d["deviceName"],d["diskId"]) for d in get(vm)["secondaryDisks"]])
           PY
